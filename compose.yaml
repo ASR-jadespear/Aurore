@@ -1,0 +1,20 @@
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: aurore
+      POSTGRES_PASSWORD: aurore_local
+      POSTGRES_DB: aurore
+    ports:
+      - "127.0.0.1:54321:5432"
+    volumes:
+      - aurore-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "aurore", "-d", "aurore"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  aurore-pg:
+    name: aurore-pg

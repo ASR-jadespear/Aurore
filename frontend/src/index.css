@@ -1,0 +1,206 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "@fontsource-variable/geist";
+
+@custom-variant dark (&:is(.dark *));
+
+:root {
+  --brand-teal: #107d74;
+  --brand-teal-deep: #0c625c;
+  --brand-navy: #183b58;
+  --brand-mint: #eaf7f3;
+  --brand-canvas: #f6f9fc;
+  --brand-white: #ffffff;
+  --background: #f6f9fc;
+  --foreground: #183b58;
+  --card: #ffffff;
+  --card-foreground: #183b58;
+  --popover: #ffffff;
+  --popover-foreground: #183b58;
+  --primary: #107d74;
+  --primary-foreground: #ffffff;
+  --secondary: #eaf7f3;
+  --secondary-foreground: #0c625c;
+  --muted: #eef3f7;
+  --muted-foreground: #52687a;
+  --accent: #eaf7f3;
+  --accent-foreground: #0c625c;
+  --destructive: #b42318;
+  --border: #dce6ec;
+  --input: #cedce4;
+  --ring: #107d74;
+  --chart-1: #107d74;
+  --chart-2: #4da89e;
+  --chart-3: #183b58;
+  --chart-4: #8bc7bf;
+  --chart-5: #b8ddd7;
+  --radius: 0.875rem;
+  --sidebar: #ffffff;
+  --sidebar-foreground: #314e67;
+  --sidebar-primary: #107d74;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #eaf7f3;
+  --sidebar-accent-foreground: #0c625c;
+  --sidebar-border: #e4ebf0;
+  --sidebar-ring: #107d74;
+}
+
+@theme inline {
+  --font-sans: "Geist Variable", "Segoe UI", sans-serif;
+  --font-heading: "Geist Variable", "Segoe UI", sans-serif;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --radius-sm: calc(var(--radius) * 0.65);
+  --radius-md: calc(var(--radius) * 0.82);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.25);
+  --radius-2xl: calc(var(--radius) * 1.65);
+  --radius-3xl: calc(var(--radius) * 2);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+
+  html {
+    @apply font-sans;
+    min-width: 320px;
+    background: var(--background);
+  }
+
+  body {
+    @apply bg-background text-foreground antialiased;
+    margin: 0;
+    min-width: 320px;
+    min-height: 100vh;
+    font-size: 1rem;
+    line-height: 1.5;
+  }
+
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+
+  ::selection {
+    color: var(--primary-foreground);
+    background: var(--primary);
+  }
+}
+
+@layer utilities {
+  .card-shadow {
+    box-shadow: 0 1px 2px rgb(24 59 88 / 0.04), 0 12px 32px rgb(24 59 88 / 0.055);
+  }
+
+  .text-balance {
+    text-wrap: balance;
+  }
+}
+
+.aurore-orbit {
+  background: radial-gradient(ellipse at 65% 52%, #23766c 0, transparent 68%);
+  mask-image: linear-gradient(to right, transparent 0%, black 22%);
+}
+
+.aurore-hero {
+  background: linear-gradient(116deg, #103a42 5%, #0d4948 55%, #155a54 100%);
+}
+
+.aurore-orbit-tracks {
+  position: absolute;
+  top: 50%;
+  left: 55%;
+  width: 18rem;
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  border: 1px solid rgb(198 244 226 / 24%);
+  border-radius: 50%;
+  box-shadow: 0 0 0 2.6rem rgb(186 245 221 / 5%), 0 0 0 5.2rem rgb(186 245 221 / 4%);
+}
+
+.aurore-orbit-tracks::before {
+  position: absolute;
+  inset: 2.6rem;
+  border: 1px dashed rgb(198 244 226 / 28%);
+  border-radius: inherit;
+  content: "";
+}
+
+.aurore-orbit-node {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  color: #d6f6ed;
+  background: #206b62;
+  border: 1px solid rgb(198 244 226 / 35%);
+  box-shadow: 0 12px 24px rgb(12 52 49 / 35%);
+}
+
+.aurore-orbit-main {
+  inset: 50% auto auto 50%;
+  width: 5.75rem;
+  height: 5.75rem;
+  transform: translate(-50%, -50%);
+  color: #124d48;
+  background: #c6f0e2;
+  border-radius: 1.65rem;
+}
+
+.aurore-orbit-top {
+  top: 1.1rem;
+  left: 1.25rem;
+  width: 3.4rem;
+  height: 3.4rem;
+  border-radius: 1rem;
+}
+
+.aurore-orbit-bottom {
+  right: 1rem;
+  bottom: 1.3rem;
+  width: 3.65rem;
+  height: 3.65rem;
+  border-radius: 1.1rem;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .demo-step {
+    animation: demo-step-in 220ms ease-out both;
+  }
+}
+
+@keyframes demo-step-in {
+  from { opacity: 0.5; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
