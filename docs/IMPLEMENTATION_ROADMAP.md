@@ -22,9 +22,9 @@ This roadmap sequences the evolution from `Aurore v0.1` (current repository) to 
 - [ ] Set up structured CI pipeline (`pytest` against ephemeral PostgreSQL, `npm test`, `npm run lint`, `npm run typecheck`, `npm run build`, Docker image build check).
 
 ### Phase 1 — Core RDBMS 32-Table Schema, Auth, RLS & Mobile PWA (`v0.2`)
-- [ ] **Migrations (Auth/RLS/Full 32-Table Baseline):** Implement `user_account`, `patient_profile`, `doctor_profile`, `availability_slot` (exclusion constraint), full bilingual knowledge tables, `consultation`, `medical_document`, `prescription`, `prescription_item`, `medication_schedule`, `dose_event`, `health_observation`, `follow_up`, `record_access_grant`, and append-only `audit_event`. *(Note: `appointments` partial unique confirmed index and `pg_trgm` `symptom_lexicon` are already live in `0002`–`0003`.)*
-- [ ] **PL/pgSQL Routines & Triggers:** Implement `FN-01`..`FN-03`, `PR-01`..`PR-03`, `TR-01`..`TR-04` (including `REFERENCING NEW TABLE` multi-row statement trigger), 6 reporting views (`V01`..`V06`), and 4 DB roles with RLS (`DB-17`).
-- [ ] **Auth & Role Dashboards (`SW-01`, `SW-10`):** Argon2id login + JWT session + role dashboards. *(PWA `manifest.webmanifest` + `sw.js` offline shell and EN/বাংলা intake toggle are already active.)*
+- [x] **Migrations (Auth/RLS/Full 32-Table Baseline):** Implement `user_account`, `patient_profile`, `doctor_profile`, `availability_slot` (exclusion constraint), full bilingual knowledge tables, `consultation`, `medical_document`, `prescription`, `prescription_item`, `medication_schedule`, `dose_event`, `health_observation`, `follow_up`, `record_access_grant`, and append-only `audit_event` (`0004` + `0006` `reasoning_json`).
+- [x] **PL/pgSQL Routines & Triggers:** Implement `FN-01`..`FN-03`, `PR-01`..`PR-03`, `TR-01`..`TR-04` (including `REFERENCING NEW TABLE` multi-row statement trigger), 6 reporting views (`V01`..`V06`), and 4 DB roles with RLS (`DB-17`) in `0005`.
+- [x] **Auth & Role Dashboards (`SW-01`, `SW-10`):** Argon2id login + JWT session + role dashboards (`/portal`), plus PWA `manifest.webmanifest` / `sw.js` and EN/বাংলা bilingual intake.
 
 ### Phase 2 — Feature 1: Voice + MedGemma Symptom Recognition & Doctor Navigation (`v0.3`)
 - [x] **Inference Adapter:** Implement `InferenceClient` (OpenAI-compatible JSON schema client supporting Ollama, `llama-server`, vLLM, or Modal) + 3-failure / 60s circuit breaker + deterministic fallback.

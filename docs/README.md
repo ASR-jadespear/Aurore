@@ -1,8 +1,8 @@
 # Project Aurore — Engineering Blueprint & AI/OCR Evolution Plan
 
-**Status:** Proposed Architecture & Implementation Plan (v0.2 → v1.0 Evolution)  
+**Status:** Architecture Blueprint & Implementation Status (`v0.2` Core + Feature 1 Active; Phase 3 Feature 2 Pending)  
 **Baseline Reference:** `/home/adi/Downloads/Project_Aurore_Design_Report.pdf` (Planning Baseline v1.0)  
-**Current Codebase State:** `v0.1` Functional Patient Navigator (loopback academic demo)
+**Current Codebase State:** `v0.2` 32-Table 3NF + RLS Core & Feature 1 Bilingual Medical Reasoning Active
 
 ---
 
