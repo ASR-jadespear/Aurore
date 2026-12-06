@@ -248,6 +248,7 @@ VITE_AURORE_DATA_MODE=mock npm run dev
 
 ## Further Documentation
 
+- [docs/CLINICAL_SAFETY_PROTOCOLS.md](docs/CLINICAL_SAFETY_PROTOCOLS.md) — clinical emergency triage, crisis helpline, negation, and LLM safety protocol compliance
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — system topology, PWA shell, safety & isolation boundaries
 - [docs/DATABASE_AND_RDBMS_EVOLUTION.md](docs/DATABASE_AND_RDBMS_EVOLUTION.md) — 32-table 3NF baseline, triggers, RLS, and AI/OCR schema alignment
 - [docs/AI_RESEARCH_AND_STACK.md](docs/AI_RESEARCH_AND_STACK.md) — MedGemma, Whisper ASR, and OCR model selection & quantization notes

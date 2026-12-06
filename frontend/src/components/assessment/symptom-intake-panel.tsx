@@ -623,10 +623,14 @@ export function SymptomIntakePanel() {
                   <ShieldAlert className="mt-0.5 size-6 shrink-0 text-destructive" aria-hidden="true" />
                   <div className="space-y-2">
                     <Badge variant="destructive" className="h-6">
-                      {isBn ? 'জরুরি সতর্কতা (নন-ডায়াগনস্টিক)' : 'Urgent safety escalation (Non-diagnostic)'}
+                      {completed.intakeTrace.redFlags.includes('self_harm_crisis')
+                        ? (isBn ? 'তাৎক্ষণিক সংকট সহায়তা (নন-ডায়াগনস্টিক)' : 'Immediate crisis support (Non-diagnostic)')
+                        : (isBn ? 'জরুরি সতর্কতা (নন-ডায়াগনস্টিক)' : 'Urgent safety escalation (Non-diagnostic)')}
                     </Badge>
                     <h2 className="text-xl font-semibold tracking-tight text-destructive">
-                      {isBn ? 'অবিলম্বে জরুরি চিকিৎসা সহায়তা নিন' : 'Seek immediate emergency medical care'}
+                      {completed.intakeTrace.redFlags.includes('self_harm_crisis')
+                        ? (isBn ? 'এখনই মানবিক ও জরুরি সহায়তা নিন' : 'Immediate crisis support is available right now')
+                        : (isBn ? 'অবিলম্বে জরুরি চিকিৎসা সহায়তা নিন' : 'Seek immediate emergency medical care')}
                     </h2>
                     <p className="text-sm leading-6 text-foreground">
                       {isBn ? completed.intakeTrace.explanationBn : completed.intakeTrace.explanationEn}
@@ -634,7 +638,14 @@ export function SymptomIntakePanel() {
                     <p className="text-xs leading-5 text-muted-foreground">
                       {isBn ? completed.intakeTrace.explanationEn : completed.intakeTrace.explanationBn}
                     </p>
-                    {completed.intakeTrace.extractedSymptoms.length > 0 && (
+                    {completed.intakeTrace.redFlags.includes('self_harm_crisis') ? (
+                      <div className="flex flex-wrap gap-2 pt-1">
+                        <Badge variant="destructive">999 Emergency (Bangladesh)</Badge>
+                        <Badge variant="outline" className="border-destructive/40 bg-card text-foreground">
+                          Kaan Pete Roi: 09612-119911
+                        </Badge>
+                      </div>
+                    ) : completed.intakeTrace.extractedSymptoms.length > 0 && (
                       <div className="flex flex-wrap gap-1.5 pt-1">
                         {completed.intakeTrace.extractedSymptoms.map((flag) => (
                           <Badge key={flag} variant="outline" className="border-destructive/30 bg-card text-destructive">{flag}</Badge>
@@ -754,13 +765,15 @@ export function SymptomIntakePanel() {
             )}
 
             <div className="flex flex-wrap gap-3 border-t pt-5">
-              <Button asChild className="h-12 px-5" variant={completed.intakeTrace?.redFlagsTriggered ? 'outline' : 'default'}>
-                <Link to="/recommendations">
-                  {completed.intakeTrace?.redFlagsTriggered
-                    ? (isBn ? 'তবুও রুটিন ডাক্তার দেখুন' : 'Browse routine clinics anyway')
-                    : (isBn ? 'ডাক্তার দেখুন ও বুক করুন' : 'Book matching doctor')}
-                </Link>
-              </Button>
+              {!completed.intakeTrace?.redFlags.includes('self_harm_crisis') && (
+                <Button asChild className="h-12 px-5" variant={completed.intakeTrace?.redFlagsTriggered ? 'outline' : 'default'}>
+                  <Link to="/recommendations">
+                    {completed.intakeTrace?.redFlagsTriggered
+                      ? (isBn ? 'তবুও রুটিন ডাক্তার দেখুন' : 'Browse routine clinics anyway')
+                      : (isBn ? 'ডাক্তার দেখুন ও বুক করুন' : 'Book matching doctor')}
+                  </Link>
+                </Button>
+              )}
               {!completed.intakeTrace?.redFlagsTriggered && (
                 <Button type="button" variant="outline" className="h-12 gap-1.5 px-4" onClick={() => void copyBrief()}>
                   {copiedBrief ? <Check className="size-4 text-primary" aria-hidden="true" /> : <Copy className="size-4" aria-hidden="true" />}

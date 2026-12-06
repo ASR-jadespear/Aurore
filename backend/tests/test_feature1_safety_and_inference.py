@@ -310,3 +310,45 @@ def test_outbound_medgemma_payload_masks_pii_and_supports_ollama_chat_fallback()
     assert result.reasoning is not None
     assert result.reasoning.visit_prep_questions_en == ["Should my lens power be rechecked?"]
 
+
+def test_clinical_safety_protocols_compound_red_flags_crisis_contraction_negation_and_llm_sanitizer():
+    # Contraction negation ("don't have") must NOT false-escalate, whereas "not just chest pain" MUST still escalate.
+    assert detect_red_flags("I don't have chest pain or fever, just a dry cough").triggered is False
+    assert detect_red_flags("It is not just chest pain, I also cannot breathe").triggered is True
+
+    # Compound WHO/Bangladesh clinical red flags (meningitis/sepsis, dengue hemorrhagic, obstetric, pediatric, acute glaucoma).
+    assert "meningitis_or_sepsis_warning" in detect_red_flags("High fever and stiff neck since morning").flags
+    assert "dengue_or_hemorrhagic_warning" in detect_red_flags("জ্বর এবং মাড়ি থেকে রক্ত পড়ছে").flags
+    assert "obstetric_warning" in detect_red_flags("Pregnant and experiencing heavy vaginal bleeding").flags
+    assert "pediatric_danger_sign" in detect_red_flags("My newborn baby has fever and is unable to feed").flags
+    assert "acute_glaucoma_warning" in detect_red_flags("Severe eye pain with vomiting and light haloes").flags
+
+    # Dedicated mental health crisis protocol (Kaan Pete Roi + 999).
+    crisis = deterministic_symptom_analyze("I feel hopeless and want to end my life", [], ALLOWED_CATEGORIES, finalize=False)
+    assert crisis.red_flags_triggered is True
+    assert "self_harm_crisis" in crisis.red_flags
+    assert "09612-119911" in crisis.explanation_en
+    assert "০৯৬১২-১১৯৯১১" in crisis.explanation_bn
+
+    # Post-LLM sanitizer blocks autonomous dosing / definitive diagnoses emitted by an LLM.
+    sanitized = validate_and_ground_navigation(
+        transcript="Cough and fever for 2 days",
+        clarifying_answers=[],
+        allowed_categories=ALLOWED_CATEGORIES,
+        candidate_category_id="general",
+        detected_symptoms=["cough", "fever"],
+        urgency_flag="routine",
+        red_flags_detected=[],
+        uncertainty_level="low",
+        clarifying_questions=[],
+        explanation_en="You definitely have pneumonia. Start taking Azithromycin 500mg daily.",
+        explanation_bn="সাধারণ পরামর্শ উপযুক্ত।",
+        llm_model="medgemma2",
+        finalize=True,
+    )
+    assert sanitized.fallback_used is True
+    assert sanitized.fallback_reason == "llm_safety_sanitized"
+    assert "500mg" not in sanitized.explanation_en.lower()
+    assert "azithromycin" not in sanitized.explanation_en.lower()
+
+

@@ -1,4 +1,4 @@
-import { CheckCircle2, ClipboardCheck, Mic } from 'lucide-react'
+import { CheckCircle2, ClipboardCheck, Mic, PhoneCall } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 
@@ -38,6 +38,17 @@ export function AssessmentPage() {
           ? 'Speak or type fictional symptoms in English, বাংলা, or Banglish, verify your transcript, and map to a grounded care category.'
           : 'Try a guided deterministic assessment with sample answers. Please use fictional information.'}
       />
+
+      <div
+        role="note"
+        aria-label="Emergency and crisis protocol notice"
+        className="flex items-start gap-3 rounded-2xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-xs leading-5 text-foreground sm:text-sm"
+      >
+        <PhoneCall className="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-300" aria-hidden="true" />
+        <p>
+          <strong>Not for emergencies or diagnosis:</strong> If someone has chest pain, difficulty breathing, sudden weakness, heavy bleeding, or self-harm thoughts, call <strong>999</strong> (or Kaan Pete Roi helpline <strong>09612-119911</strong>) or go to the nearest emergency room immediately.
+        </p>
+      </div>
 
       <div
         role="tablist"

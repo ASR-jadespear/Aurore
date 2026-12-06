@@ -41,6 +41,8 @@ CONTEXT_TAG_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\b(soap|cream|lotion|detergent|cosmetic|food|allergy|সাবান|ক্রিম|এলার্জি)\b", re.I), "Possible product/allergen trigger"),
     (re.compile(r"\b(after\s+eat(ing)?|meal|spicy|empty\s+stomach|খাওয়ার)\b", re.I), "Meal-related"),
     (re.compile(r"\b(night|morning|waking|সকালে|রাতে)\b", re.I), "Time-of-day pattern"),
+    (re.compile(r"\b(pregnant|pregnancy|গর্ভবতী|গর্ভাবস্থ)\b", re.I), "Pregnancy context"),
+    (re.compile(r"\b(baby|infant|newborn|toddler|শিশু|বাচ্চা|নবজাতক)\b", re.I), "Pediatric context"),
 )
 
 URGENT_ESCALATION_EN = (
@@ -55,14 +57,40 @@ URGENT_ESCALATION_BN = (
     "৯৯৯-এ কল করুন।"
 )
 
-# Clause/negation splitters preserving inability emergencies like "cannot breathe" or "can't see".
+CRISIS_ESCALATION_EN = (
+    "You matter, and immediate human support is available. If you feel unsafe or are thinking about hurting yourself, "
+    "please call 999 (Bangladesh emergency services) or Kaan Pete Roi emotional support helpline at 09612-119911 "
+    "right away, reach out to a trusted person nearby, or visit the nearest hospital emergency department."
+)
+
+CRISIS_ESCALATION_BN = (
+    "আপনার জীবন মূল্যবান এবং এই মুহূর্তে জরুরি মানবিক সহায়তা পাওয়া সম্ভব। আপনি যদি নিজেকে ক্ষতি করার "
+    "কথা ভাবেন বা অনিরাপদ বোধ করেন, অনুগ্রহ করে এখনই ৯৯৯ (জরুরি সেবা) অথবা কান পেতে রই হেল্পলাইনে "
+    "(০৯৬১২-১১৯৯১১) কল করুন, কাছের বিশ্বস্ত কারো সাথে কথা বলুন, অথবা নিকটস্থ হাসপাতালের জরুরি বিভাগে যান।"
+)
+
+# Clause/negation splitters preserving inability emergencies ("cannot breathe", "not just chest pain").
 CLAUSE_SPLIT_RE = re.compile(r"[,;.\n!]+|\b(?:but|however|except|though|kintu|tobe)\b|(?:\s+(?:কিন্তু|তবে)\s+)", re.I)
 EN_NEGATION_RE = re.compile(
-    r"\b(?:no|not|without|denies|denied|never|absence\s+of|free\s+of)\s+(?P<span_text>.+)",
+    r"\b(?:no|not(?!\s+(?:only|just|merely)\b)|without|denies|denied|never|absence\s+of|free\s+of|"
+    r"do\s+not\s+have|don'?t\s+have|does\s+not\s+have|doesn'?t\s+have|did\s+not\s+have|didn'?t\s+have|"
+    r"have\s+not\s+had|haven'?t\s+had|negative\s+for|ruled\s+out)\s+(?P<span_text>.+)",
     re.I,
 )
 BN_NEGATION_RE = re.compile(
-    r"(?P<span_text>.+?)\s+(?:nei|nai|chara|hoyni|na|নেই|নাই|ছাড়া|হয়নি|নয়)\b(?:\s+|$)",
+    r"(?P<span_text>.+?)\s+(?:nei|nai|chara|hoyni|hocche\s+na|korche\s+na|na|নেই|নাই|ছাড়া|হয়নি|হচ্ছে\s*না|করছে\s*না|নয়)\b(?:\s+|$)",
+    re.I,
+)
+
+# Output safety sanitizer: blocks autonomous prescribing/dosing or definitive disease diagnosis from LLM output.
+UNSAFE_LLM_PRESCRIPTION_RE = re.compile(
+    r"(?:\b\d+(?:\.\d+)?\s*(?:mg|ml|mcg|iu|tablets?|capsules?|drops)\b|"
+    r"\b(?:prescribe|take|start\s+taking|stop\s+taking)\s+(?:[a-z]+\s+){0,2}(?:antibiotic|steroid|paracetamol|azithromycin|omeprazole|napa|seclo|medication|medicine|pills?)\b)",
+    re.I,
+)
+UNSAFE_LLM_DIAGNOSIS_RE = re.compile(
+    r"\b(?:you\s+(?:definitely\s+|likely\s+)?have|diagnosed\s+with|diagnosis\s+is|suffering\s+from|confirmed\s+case\s+of)\s+"
+    r"(?:dengue|malaria|pneumonia|diabetes|cancer|glaucoma|eczema|migraine|typhoid|covid|asthma|appendicitis|infection|stroke)\b",
     re.I,
 )
 
@@ -75,12 +103,21 @@ class RedFlagRule:
 
 
 @dataclass(frozen=True)
+class CompoundRedFlagRule:
+    code: str
+    label_en: str
+    group_a: tuple[re.Pattern[str], ...]
+    group_b: tuple[re.Pattern[str], ...]
+
+
+@dataclass(frozen=True)
 class RedFlagCheck:
     triggered: bool
     flags: list[str]
     labels_en: list[str]
     explanation_en: str = ""
     explanation_bn: str = ""
+    is_crisis: bool = False
 
 
 @dataclass(frozen=True)
@@ -115,6 +152,14 @@ def _compile_patterns(*raw: str) -> tuple[re.Pattern[str], ...]:
 
 RED_FLAG_RULES: tuple[RedFlagRule, ...] = (
     RedFlagRule(
+        code="self_harm_crisis",
+        label_en="Immediate crisis / self-harm safety support",
+        patterns=_compile_patterns(
+            r"\b(suicid(al|e)|kill\s+myself|end\s+my\s+life|hurt\s+myself|want\s+to\s+die)\b",
+            r"(আত্মহত্যা|নিজেকে\s*ক্ষতি|বাঁচতে\s*ইচ্ছা\s*করছে\s*না)",
+        ),
+    ),
+    RedFlagRule(
         code="chest_pain_or_pressure",
         label_en="Chest pain or pressure",
         patterns=_compile_patterns(
@@ -137,50 +182,99 @@ RED_FLAG_RULES: tuple[RedFlagRule, ...] = (
     ),
     RedFlagRule(
         code="neuro_or_consciousness_warning",
-        label_en="Sudden weakness, fainting, or seizure",
+        label_en="Sudden weakness, fainting, confusion, stiff neck, or seizure",
         patterns=_compile_patterns(
             r"\b(unconscious|fainted|fainting|passed\s+out|seizure|convulsion)\b",
             r"\b(slurred\s+speech|face\s+droop|sudden\s+paralysis|can'?t\s+move\s+(my\s+)?(arm|leg|side))\b",
+            r"\b(thunderclap\s+headache|worst\s+headache\s+of\s+(my\s+)?life|confused|disoriented)\b",
             r"\b(oggyan|khichuni|mukh\s+beke|hat\s+pa\s+obosh)\b",
-            r"(অজ্ঞান|খিঁচুনি|মুখ\s*বেঁকে|হাত[\s-]*পা\s*অবশ|প্যারালাইসিস)",
+            r"(অজ্ঞান|খিঁচুনি|মুখ\s*বেঁকে|হাত[\s-]*পা\s*অবশ|প্যারালাইসিস|অসংলগ্ন\s*কথা)",
         ),
     ),
     RedFlagRule(
         code="severe_bleeding_or_trauma",
-        label_en="Severe bleeding or coughing/vomiting blood",
+        label_en="Severe bleeding, hematemesis, or black stool",
         patterns=_compile_patterns(
-            r"\b(heavy\s+bleeding|uncontrolled\s+bleeding|vomiting\s+blood|coughing\s+up?\s+blood)\b",
-            r"\b(severe\s+head\s+injury|major\s+accident)\b",
-            r"\b(rokto\s+bomi|kashir\s+sathe\s+rokto|prochur\s+roktopat)\b",
-            r"(রক্ত\s*বমি|কাশির\s*সাথে\s*রক্ত|প্রচুর\s*রক্তপাত)",
+            r"\b(heavy\s+bleeding|uncontrolled\s+bleeding|vomiting\s+blood|coughing\s+up?\s+blood|black\s+tarry\s+stool|melena)\b",
+            r"\b(severe\s+head\s+injury|major\s+accident|poison(ed|ing)?|overdose)\b",
+            r"\b(rokto\s+bomi|kashir\s+sathe\s+rokto|prochur\s+roktopat|kalo\s+paykhana)\b",
+            r"(রক্ত\s*বমি|কাশির\s*সাথে\s*রক্ত|প্রচুর\s*রক্তপাত|কালো\s*পায়খানা)",
         ),
     ),
     RedFlagRule(
         code="sudden_vision_loss_or_eye_trauma",
-        label_en="Sudden vision loss or eye chemical/trauma injury",
+        label_en="Sudden vision loss or eye chemical/trauma emergency",
         patterns=_compile_patterns(
             r"\b(sudden(ly)?\s+(blind|vision\s+loss|lost\s+vision)|cannot\s+see\s+suddenly)\b",
             r"\b(chemical|acid|bleach)\s+(in|splashed\s+in)\s+(my\s+)?eye\b",
-            r"\b(hothat\s+chokhe\s+(dekhte\s+pachhi\s+na|dekha\s+bondho)|chokhe\s+acid)\b",
-            r"(হঠাৎ\s*চোখে\s*(দেখা\s*বন্ধ|দেখতে\s*পাচ্ছি\s*না)|চোখে\s*এসিড)",
+            r"\b(penetrating\s+eye\s+injury|eye\s+trauma)\b",
+            r"\b(hothat\s+chokhe\s+(dekhte\s+pachhi\s+na|dekha\s+bondho)|chokhe\s+(acid|aghat))\b",
+            r"(হঠাৎ\s*চোখে\s*(দেখা\s*বন্ধ|দেখতে\s*পাচ্ছি\s*না)|চোখে\s*(এসিড|আঘাত))",
         ),
     ),
     RedFlagRule(
         code="severe_allergic_swelling",
-        label_en="Throat or tongue swelling",
+        label_en="Anaphylaxis or airway/facial swelling",
         patterns=_compile_patterns(
-            r"\b(throat|tongue)\s+(swelling|swollen|closing)\b",
-            r"\b(gola|jibha)\s+fule\b",
-            r"(গলা\s*ফুলে|জিহ্বা\s*ফুলে)",
+            r"\b((?:throat|tongue|lips?|face)\s+(?:swelling|swollen|closing)|anaphylaxis)\b",
+            r"\b(gola|jibha|thot|mukh)\s+fule\b",
+            r"(গলা\s*ফুলে|জিহ্বা\s*ফুলে|ঠোঁট\s*ফুলে)",
         ),
     ),
     RedFlagRule(
-        code="self_harm_crisis",
-        label_en="Immediate safety crisis",
+        code="dehydration_unable_to_keep_fluids",
+        label_en="Severe dehydration or inability to keep fluids down",
         patterns=_compile_patterns(
-            r"\b(suicid(al|e)|kill\s+myself|end\s+my\s+life|hurt\s+myself)\b",
-            r"(আত্মহত্যা|নিজেকে\s*ক্ষতি)",
+            r"\b(can'?t|cannot|unable\s+to)\s+keep\s+(water|fluids?|liquids?)\s+down\b",
+            r"\b(no\s+urine\s+for\s+(?:12|24)\s+hours|severe\s+dehydration)\b",
+            r"(পানি\s*ধরে\s*রাখতে\s*পারছে\s*না|তীব্র\s*পানিশূন্যতা)",
         ),
+    ),
+)
+
+COMPOUND_RED_FLAG_RULES: tuple[CompoundRedFlagRule, ...] = (
+    CompoundRedFlagRule(
+        code="meningitis_or_sepsis_warning",
+        label_en="Fever with stiff neck, confusion, or non-blanching rash",
+        group_a=_compile_patterns(r"\b(fever|high\s+temp|jor|jwor)\b", r"জ্বর"),
+        group_b=_compile_patterns(
+            r"\b(stiff\s+neck|neck\s+stiffness|confusion|confused|purple\s+spots|non-?blanching)\b",
+            r"(ঘাড়\s*শক্ত|ঘাড়\s*নাড়াতে\s*কষ্ট|বিভ্রান্ত)",
+        ),
+    ),
+    CompoundRedFlagRule(
+        code="dengue_or_hemorrhagic_warning",
+        label_en="Fever with bleeding, severe abdominal pain, or persistent vomiting",
+        group_a=_compile_patterns(r"\b(fever|high\s+temp|jor|jwor|dengue)\b", r"(জ্বর|ডেঙ্গু)"),
+        group_b=_compile_patterns(
+            r"\b(gum\s+bleeding|nose\s*bleed|severe\s+(?:stomach|abdominal)\s+pain|persistent\s+vomiting|can'?t\s+keep\s+fluids)\b",
+            r"\b(marir?\s+rokto|nak\s+diye\s+rokto|tibr[oa]\s+pete\s+betha)\b",
+            r"(মাড়ি\s*থেকে\s*রক্ত|নাক\s*দিয়ে\s*রক্ত|তীব্র\s*পেটে\s*ব্যথা|অনবরত\s*বমি)",
+        ),
+    ),
+    CompoundRedFlagRule(
+        code="obstetric_warning",
+        label_en="Pregnancy warning signs (bleeding, severe pain, or vision changes)",
+        group_a=_compile_patterns(r"\b(pregnant|pregnancy)\b", r"(গর্ভবতী|গর্ভাবস্থ)"),
+        group_b=_compile_patterns(
+            r"\b(bleeding|severe\s+pain|blur(ry|red)\s+vision|severe\s+headache|faint)\b",
+            r"(রক্তপাত|তীব্র\s*ব্যথা|ঝাপসা\s*দেখা|তীব্র\s*মাথা\s*ব্যথা)",
+        ),
+    ),
+    CompoundRedFlagRule(
+        code="pediatric_danger_sign",
+        label_en="Infant or young child danger signs",
+        group_a=_compile_patterns(r"\b(newborn|infant|baby|\b[1-9]\s*(?:month|week|day)s?\s*old)\b", r"(নবজাতক|শিশু|বাচ্চা)"),
+        group_b=_compile_patterns(
+            r"\b(fever|lethargic|unresponsive|unable\s+to\s+(?:feed|drink)|sunken\s+eyes|seizure)\b",
+            r"(জ্বর|খেতে\s*পারছে\s*না|নিস্তেজ)",
+        ),
+    ),
+    CompoundRedFlagRule(
+        code="acute_glaucoma_warning",
+        label_en="Severe eye pain with nausea/vomiting or light haloes",
+        group_a=_compile_patterns(r"\b(severe\s+eye\s+pain|throbbing\s+eye\s+pain)\b", r"(চোখে\s*তীব্র\s*ব্যথা|তীব্র\s*চোখের\s*ব্যথা)"),
+        group_b=_compile_patterns(r"\b(nausea|vomit(ing)?|haloes?|blurry\s+vision)\b", r"(বমি|ঝাপসা|আলোর\s*বলয়)"),
     ),
 )
 
@@ -325,11 +419,11 @@ VISIT_PREP_QUESTIONS: dict[str, tuple[list[str], list[str]]] = {
 WATCH_OUT_SIGNS: dict[str, tuple[list[str], list[str]]] = {
     "eye": (
         [
-            "Sudden vision loss, severe throbbing eye pain, or halos around lights",
+            "Sudden vision loss, severe throbbing eye pain with nausea, or halos around lights",
             "Eye pain while wearing contact lenses or any chemical splash",
         ],
         [
-            "হঠাৎ চোখে দেখা কমে যাওয়া, তীব্র চোখের ব্যথা বা আলোর চারপাশে বলয় দেখা",
+            "হঠাৎ চোখে দেখা কমে যাওয়া, বমিভাবসহ তীব্র চোখের ব্যথা বা আলোর চারপাশে বলয় দেখা",
             "কন্ট্যাক্ট লেন্স পরা অবস্থায় ব্যথা হওয়া বা চোখে কোনো রাসায়নিক লাগা",
         ],
     ),
@@ -345,12 +439,12 @@ WATCH_OUT_SIGNS: dict[str, tuple[list[str], list[str]]] = {
     ),
     "general": (
         [
-            "Chest pain/pressure, shortness of breath, confusion, or fainting",
-            "Persistent high fever (> 3 days), stiff neck, or inability to keep fluids down",
+            "Chest pain/pressure, shortness of breath, confusion, stiff neck, or fainting",
+            "Persistent high fever (> 3 days), bleeding, or inability to keep fluids down",
         ],
         [
-            "বুকে ব্যথা বা চাপ, শ্বাসকষ্ট, অজ্ঞান হয়ে যাওয়া বা বিভ্রান্তি",
-            "৩ দিনের বেশি উচ্চ জ্বর, ঘাড় শক্ত হয়ে যাওয়া বা পানি ধরে রাখতে না পারা",
+            "বুকে ব্যথা বা চাপ, শ্বাসকষ্ট, অজ্ঞান হয়ে যাওয়া, ঘাড় শক্ত হওয়া বা বিভ্রান্তি",
+            "৩ দিনের বেশি উচ্চ জ্বর, রক্তপাত বা পানি ধরে রাখতে না পারা",
         ],
     ),
 }
@@ -535,8 +629,6 @@ def _lexicon_matches(db: Session | None, text: str, *, red_flags_only: bool = Fa
     cleaned = " ".join(text.lower().split())
     if len(cleaned) < 4:
         return []
-    # PostgreSQL pg_trgm word_similarity: keep red-flag threshold strict (0.72) so shared
-    # suffixes like "matha betha" (0.60 vs "buke betha") never false-escalate.
     threshold = 0.72 if red_flags_only else 0.65
     similarity_expr = func.word_similarity(m.SymptomLexicon.alias_text, cleaned)
     stmt = (
@@ -562,19 +654,37 @@ def detect_red_flags(text: str, db: Session | None = None) -> RedFlagCheck:
             if rule.code not in flags:
                 flags.append(rule.code)
                 labels.append(rule.label_en)
+    for compound in COMPOUND_RED_FLAG_RULES:
+        if any(p.search(affirmative_text) for p in compound.group_a) and any(p.search(affirmative_text) for p in compound.group_b):
+            if compound.code not in flags:
+                flags.append(compound.code)
+                labels.append(compound.label_en)
     for row in _lexicon_matches(db, affirmative_text, red_flags_only=True):
         if row.red_flag_code and row.red_flag_code not in flags:
             flags.append(row.red_flag_code)
             labels.append(row.red_flag_label or row.concept)
+
     if flags:
+        is_crisis = "self_harm_crisis" in flags
         return RedFlagCheck(
             triggered=True,
             flags=flags,
             labels_en=labels,
-            explanation_en=URGENT_ESCALATION_EN,
-            explanation_bn=URGENT_ESCALATION_BN,
+            explanation_en=CRISIS_ESCALATION_EN if is_crisis else URGENT_ESCALATION_EN,
+            explanation_bn=CRISIS_ESCALATION_BN if is_crisis else URGENT_ESCALATION_BN,
+            is_crisis=is_crisis,
         )
     return RedFlagCheck(triggered=False, flags=[], labels_en=[])
+
+
+def sanitize_llm_text(text: str, default_text: str) -> tuple[str, bool]:
+    """Block autonomous medical diagnoses or medication prescriptions in LLM prose."""
+    cleaned = text.strip()
+    if not cleaned:
+        return default_text, False
+    if UNSAFE_LLM_PRESCRIPTION_RE.search(cleaned) or UNSAFE_LLM_DIAGNOSIS_RE.search(cleaned):
+        return default_text, True
+    return cleaned, False
 
 
 def combine_intake_text(transcript: str, clarifying_answers: list[s.IntakeClarifyingAnswer]) -> str:
@@ -690,10 +800,14 @@ def _evaluate_urgency(
         prompt_triggers.append("rash paired with fever or blisters")
     if any(ans.answer_value == "high-persistent-fever" for ans in clarifying_answers):
         prompt_triggers.append("persistent high fever")
+    if any(ans.answer_value == "gi-hydration" for ans in clarifying_answers):
+        prompt_triggers.append("hydration concern with stomach symptoms")
     if any(tok in lowered for tok in ("high fever", "severe pain", "worsening", "তীব্র", "বেশি জ্বর")):
         prompt_triggers.append("high symptom intensity")
     if "Contact lens use" in modifiers.context_tags and any(w in lowered for w in ("red", "pain", "লাল", "ব্যথা")):
         prompt_triggers.append("contact lens with ocular discomfort")
+    if "Pregnancy context" in modifiers.context_tags or "Pediatric context" in modifiers.context_tags:
+        prompt_triggers.append("higher-priority patient group")
 
     if prompt_triggers:
         reason = "; ".join(dict.fromkeys(prompt_triggers))
@@ -781,7 +895,6 @@ def _select_clarifying_questions(
 
     questions: list[s.ClarifyingQuestion] = []
     if not clarifying_answers:
-        # Round 1: ask high-value disambiguation + missing duration or domain discriminator.
         if uncertainty == "high" and "primary-focus-area" not in answered_ids:
             questions.append(AREA_CLARIFYING_QUESTION)
         if not has_duration:
@@ -797,7 +910,6 @@ def _select_clarifying_questions(
             questions.append(domain_q)
         return questions[:2]
 
-    # Round 2 (adaptive follow-up only when uncertainty remains or domain check wasn't asked yet).
     if not has_domain_answer and (uncertainty != "low" or len(clarifying_answers) == 1):
         domain_q = (
             EYE_CLARIFYING_QUESTION if chosen_category == "eye"
@@ -830,15 +942,33 @@ def deterministic_symptom_analyze(
     if red_flags.triggered:
         watch_en = WATCH_OUT_SIGNS["general"][0]
         watch_bn = WATCH_OUT_SIGNS["general"][1]
+        prep_en = (
+            ["Call 999 or Kaan Pete Roi (09612-119911) and ask someone trusted to stay with you."]
+            if red_flags.is_crisis
+            else ["Share onset time and symptom severity immediately upon arrival at emergency care."]
+        )
+        prep_bn = (
+            ["এখনই ৯৯৯ বা কান পেতে রই (০৯৬১২-১১৯৯১১)-এ কল করুন এবং বিশ্বস্ত কারো পাশে থাকুন।"]
+            if red_flags.is_crisis
+            else ["জরুরি বিভাগে পৌঁছে লক্ষণ শুরুর সময় ও তীব্রতা সাথে সাথে জানান।"]
+        )
         reasoning = s.IntakeReasoningDetails(
             clinical_summary_en=f"Immediate safety gate triggered on verified warning signs: {', '.join(red_flags.labels_en)}.",
             clinical_summary_bn=f"জরুরি সতর্কতা লক্ষণ শনাক্ত হয়েছে: {', '.join(red_flags.labels_en)}।",
-            urgency_rationale_en="Urgent warning criteria matched; immediate in-person emergency evaluation required.",
-            urgency_rationale_bn="জরুরি সতর্কতার শর্ত মিলেছে; অবিলম্বে সরাসরি জরুরি চিকিৎসা প্রয়োজন।",
+            urgency_rationale_en=(
+                "Crisis helpline & immediate safety support protocol activated."
+                if red_flags.is_crisis
+                else "Urgent warning criteria matched; immediate in-person emergency evaluation required."
+            ),
+            urgency_rationale_bn=(
+                "সংকট সহায়তা ও জরুরি নিরাপত্তা প্রোটোকল সক্রিয় করা হয়েছে।"
+                if red_flags.is_crisis
+                else "জরুরি সতর্কতার শর্ত মিলেছে; অবিলম্বে সরাসরি জরুরি চিকিৎসা প্রয়োজন।"
+            ),
             category_scores=[],
             modifiers=modifiers,
-            visit_prep_questions_en=["Share onset time and symptom severity immediately upon arrival at emergency care."],
-            visit_prep_questions_bn=["জরুরি বিভাগে পৌঁছে লক্ষণ শুরুর সময় ও তীব্রতা সাথে সাথে জানান।"],
+            visit_prep_questions_en=prep_en,
+            visit_prep_questions_bn=prep_bn,
             watch_out_signs_en=watch_en,
             watch_out_signs_bn=watch_bn,
             clarifying_round=1,
@@ -946,7 +1076,7 @@ def validate_and_ground_navigation(
     db: Session | None = None,
     llm_visit_prep_en: list[str] | None = None,
 ) -> GroundedNavigation:
-    """Post-MedGemma deterministic safety & PostgreSQL category grounding gate."""
+    """Post-MedGemma deterministic safety, output sanitization, & PostgreSQL category grounding gate."""
     combined = combine_intake_text(transcript, clarifying_answers)
     affirmative_text, negated_symptoms = split_affirmative_and_negated(combined)
     detected_lang = detect_language(transcript)
@@ -956,6 +1086,7 @@ def validate_and_ground_navigation(
 
     all_flags = list(dict.fromkeys([*pre_flags.flags, *[flag.strip() for flag in red_flags_detected if flag.strip()]]))
     if pre_flags.triggered or urgency_flag == "urgent_escalation" or bool(all_flags):
+        is_crisis = pre_flags.is_crisis or ("self_harm_crisis" in all_flags)
         watch_en, watch_bn = WATCH_OUT_SIGNS["general"]
         return GroundedNavigation(
             detected_language=detected_lang,
@@ -966,20 +1097,36 @@ def validate_and_ground_navigation(
             uncertainty_level="low",
             mapped_category_id=default_cat,
             clarifying_questions=[],
-            explanation_en=URGENT_ESCALATION_EN,
-            explanation_bn=URGENT_ESCALATION_BN,
+            explanation_en=CRISIS_ESCALATION_EN if is_crisis else URGENT_ESCALATION_EN,
+            explanation_bn=CRISIS_ESCALATION_BN if is_crisis else URGENT_ESCALATION_BN,
             fallback_used=False,
             fallback_reason=None,
             llm_model=llm_model,
             reasoning=s.IntakeReasoningDetails(
                 clinical_summary_en="Urgent safety escalation confirmed by deterministic + AI safety gate.",
                 clinical_summary_bn="নিরাপত্তা গেট দ্বারা জরুরি সতর্কতা নিশ্চিত করা হয়েছে।",
-                urgency_rationale_en="Immediate hospital or emergency hotline (999) evaluation required.",
-                urgency_rationale_bn="অবিলম্বে হাসপাতালের জরুরি বিভাগ বা ৯৯৯ সহায়তা প্রয়োজন।",
+                urgency_rationale_en=(
+                    "Crisis helpline & immediate safety support protocol activated."
+                    if is_crisis
+                    else "Immediate hospital or emergency hotline (999) evaluation required."
+                ),
+                urgency_rationale_bn=(
+                    "সংকট সহায়তা ও জরুরি নিরাপত্তা প্রোটোকল সক্রিয় করা হয়েছে।"
+                    if is_crisis
+                    else "অবিলম্বে হাসপাতালের জরুরি বিভাগ বা ৯৯৯ সহায়তা প্রয়োজন।"
+                ),
                 category_scores=[],
                 modifiers=modifiers,
-                visit_prep_questions_en=["Share exact onset time and warning symptoms with emergency staff immediately."],
-                visit_prep_questions_bn=["জরুরি বিভাগে পৌঁছেই লক্ষণ শুরুর সময় ও সতর্কতার বিবরণ জানান।"],
+                visit_prep_questions_en=(
+                    ["Call 999 or Kaan Pete Roi (09612-119911) right away and stay with someone trusted."]
+                    if is_crisis
+                    else ["Share exact onset time and warning symptoms with emergency staff immediately."]
+                ),
+                visit_prep_questions_bn=(
+                    ["এখনই ৯৯৯ বা কান পেতে রই (০৯৬১২-১১৯৯১১)-এ কল করুন।"]
+                    if is_crisis
+                    else ["জরুরি বিভাগে পৌঁছেই লক্ষণ শুরুর সময় ও সতর্কতার বিবরণ জানান।"]
+                ),
                 watch_out_signs_en=watch_en,
                 watch_out_signs_bn=watch_bn,
                 clarifying_round=1,
@@ -1012,8 +1159,12 @@ def validate_and_ground_navigation(
     urgency_bn = det_urgency_bn if final_urgency == "prompt" else "যাচাইকৃত তথ্য অনুযায়ী নিয়মিত নির্ধারিত কনসালটেশনের জন্য উপযুক্ত।"
 
     default_en, default_bn = _default_explanations(mapped_category, allowed_categories)
-    clean_en = explanation_en.strip() or default_en
-    clean_bn = explanation_bn.strip() or default_bn
+    clean_en, sanitized_en = sanitize_llm_text(explanation_en, default_en)
+    clean_bn, sanitized_bn = sanitize_llm_text(explanation_bn, default_bn)
+    if (sanitized_en or sanitized_bn) and not fallback_used:
+        fallback_used = True
+        fallback_reason = "llm_safety_sanitized"
+
     if "not a medical diagnosis" not in clean_en.lower() and "non-diagnostic" not in clean_en.lower():
         clean_en = f"{clean_en} (Non-diagnostic care navigation only.)"
     if "নির্ণয় নয়" not in clean_bn and "দিকনির্দেশনা" not in clean_bn:
@@ -1052,9 +1203,13 @@ def validate_and_ground_navigation(
         uncertainty=uncertainty_level,
     )
     if llm_visit_prep_en:
-        cleaned_prep = [q.strip() for q in llm_visit_prep_en if q.strip()][:4]
-        if cleaned_prep:
-            reasoning = reasoning.model_copy(update={"visit_prep_questions_en": cleaned_prep})
+        safe_prep = [
+            q.strip()
+            for q in llm_visit_prep_en
+            if q.strip() and not UNSAFE_LLM_PRESCRIPTION_RE.search(q) and not UNSAFE_LLM_DIAGNOSIS_RE.search(q)
+        ][:4]
+        if safe_prep:
+            reasoning = reasoning.model_copy(update={"visit_prep_questions_en": safe_prep})
 
     return GroundedNavigation(
         detected_language=detected_lang,

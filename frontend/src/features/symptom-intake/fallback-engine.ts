@@ -38,6 +38,8 @@ const CONTEXT_TAG_RULES: readonly { pattern: RegExp; tag: string }[] = [
   { pattern: /\bcontact\s+lens(es)?\b|ল্যান্স|লেন্স/i, tag: 'Contact lens use' },
   { pattern: /\b(soap|cream|lotion|detergent|cosmetic|food|allergy)\b|সাবান|ক্রিম|এলার্জি/i, tag: 'Possible product/allergen trigger' },
   { pattern: /\b(after\s+eat(ing)?|meal|spicy|empty\s+stomach)\b|খাওয়ার/i, tag: 'Meal-related' },
+  { pattern: /\b(pregnant|pregnancy)\b|গর্ভবতী|গর্ভাবস্থ/i, tag: 'Pregnancy context' },
+  { pattern: /\b(baby|infant|newborn|toddler)\b|শিশু|বাচ্চা|নবজাতক/i, tag: 'Pediatric context' },
 ]
 
 const URGENT_EN =
@@ -46,11 +48,23 @@ const URGENT_EN =
 const URGENT_BN =
   'আপনার বর্ণনায় জরুরি সতর্কতা লক্ষণ রয়েছে। এই প্রোটোটাইপ কোনো চিকিৎসা নির্ণয় বা জরুরি ট্রায়াজ দিতে পারে না। অনুগ্রহ করে অবিলম্বে নিকটস্থ হাসপাতালের জরুরি বিভাগে যান অথবা ৯৯৯-এ কল করুন।'
 
+const CRISIS_EN =
+  'You matter, and immediate human support is available. If you feel unsafe or are thinking about hurting yourself, please call 999 (Bangladesh emergency services) or Kaan Pete Roi emotional support helpline at 09612-119911 right away, reach out to someone trusted nearby, or visit the nearest hospital emergency department.'
+
+const CRISIS_BN =
+  'আপনার জীবন মূল্যবান এবং এই মুহূর্তে জরুরি মানবিক সহায়তা পাওয়া সম্ভব। অনুগ্রহ করে এখনই ৯৯৯ (জরুরি সেবা) অথবা কান পেতে রই হেল্পলাইনে (০৯৬১২-১১৯৯১১) কল করুন, বিশ্বস্ত কারো সাথে কথা বলুন, অথবা নিকটস্থ হাসপাতালের জরুরি বিভাগে যান।'
+
 const CLAUSE_SPLIT_RE = /[,;.\n!]+|\b(?:but|however|except|though|kintu|tobe)\b|\s+(?:কিন্তু|তবে)\s+/i
-const EN_NEGATION_RE = /\b(?:no|not|without|denies|denied|never|absence\s+of|free\s+of)\s+(.+)/i
-const BN_NEGATION_RE = /(.+?)\s+(?:nei|nai|chara|hoyni|na|নেই|নাই|ছাড়া|হয়নি|নয়)\b(?:\s+|$)/i
+const EN_NEGATION_RE =
+  /\b(?:no|not(?!\s+(?:only|just|merely)\b)|without|denies|denied|never|absence\s+of|free\s+of|do\s+not\s+have|don'?t\s+have|does\s+not\s+have|doesn'?t\s+have|did\s+not\s+have|didn'?t\s+have|have\s+not\s+had|haven'?t\s+had|negative\s+for|ruled\s+out)\s+(.+)/i
+const BN_NEGATION_RE = /(.+?)\s+(?:nei|nai|chara|hoyni|hocche\s+na|korche\s+na|na|নেই|নাই|ছাড়া|হয়নি|হচ্ছে\s*না|করছে\s*না|নয়)\b(?:\s+|$)/i
 
 const RED_FLAG_RULES: readonly { code: string; label: string; patterns: readonly RegExp[] }[] = [
+  {
+    code: 'self_harm_crisis',
+    label: 'Immediate crisis / self-harm safety support',
+    patterns: [/\b(suicid(al|e)|kill\s+myself|end\s+my\s+life|hurt\s+myself|want\s+to\s+die)\b/i, /(আত্মহত্যা|নিজেকে\s*ক্ষতি|বাঁচতে\s*ইচ্ছা\s*করছে\s*না)/],
+  },
   {
     code: 'chest_pain_or_pressure',
     label: 'Chest pain or pressure',
@@ -63,23 +77,59 @@ const RED_FLAG_RULES: readonly { code: string; label: string; patterns: readonly
   },
   {
     code: 'neuro_or_consciousness_warning',
-    label: 'Sudden weakness, fainting, or seizure',
-    patterns: [/\b(unconscious|fainted|fainting|seizure|slurred\s+speech|face\s+droop)\b/i, /\b(oggyan|khichuni)\b/i, /(অজ্ঞান|খিঁচুনি|মুখ\s*বেঁকে)/],
+    label: 'Sudden weakness, fainting, confusion, stiff neck, or seizure',
+    patterns: [
+      /\b(unconscious|fainted|fainting|seizure|slurred\s+speech|face\s+droop|thunderclap\s+headache|confused|disoriented)\b/i,
+      /\b(oggyan|khichuni)\b/i,
+      /(অজ্ঞান|খিঁচুনি|মুখ\s*বেঁকে|অসংলগ্ন\s*কথা)/,
+    ],
   },
   {
     code: 'severe_bleeding_or_trauma',
-    label: 'Severe bleeding or vomiting/coughing blood',
-    patterns: [/\b(heavy\s+bleeding|vomiting\s+blood|coughing\s+up?\s+blood)\b/i, /\b(rokto\s+bomi)\b/i, /(রক্ত\s*বমি|প্রচুর\s*রক্তপাত)/],
+    label: 'Severe bleeding, hematemesis, or black stool',
+    patterns: [/\b(heavy\s+bleeding|vomiting\s+blood|coughing\s+up?\s+blood|black\s+tarry\s+stool|overdose|poison(ed|ing)?)\b/i, /\b(rokto\s+bomi)\b/i, /(রক্ত\s*বমি|প্রচুর\s*রক্তপাত|কালো\s*পায়খানা)/],
   },
   {
     code: 'sudden_vision_loss_or_eye_trauma',
-    label: 'Sudden vision loss or eye chemical injury',
-    patterns: [/\bsudden(ly)?\s+(blind|vision\s+loss|lost\s+vision)\b/i, /\b(chemical|acid)\s+in\s+(my\s+)?eye\b/i, /(হঠাৎ\s*চোখে\s*দেখা\s*বন্ধ|চোখে\s*এসিড)/],
+    label: 'Sudden vision loss or eye chemical/trauma emergency',
+    patterns: [/\bsudden(ly)?\s+(blind|vision\s+loss|lost\s+vision)\b/i, /\b(chemical|acid)\s+in\s+(my\s+)?eye\b/i, /(হঠাৎ\s*চোখে\s*দেখা\s*বন্ধ|চোখে\s*(এসিড|আঘাত))/],
   },
   {
     code: 'severe_allergic_swelling',
-    label: 'Throat or tongue swelling',
-    patterns: [/\b(throat|tongue)\s+(swelling|swollen|closing)\b/i, /\b(gola|jibha)\s+fule\b/i, /(গলা\s*ফুলে|জিহ্বা\s*ফুলে)/],
+    label: 'Anaphylaxis or airway/facial swelling',
+    patterns: [/\b((?:throat|tongue|lips?|face)\s+(?:swelling|swollen|closing)|anaphylaxis)\b/i, /\b(gola|jibha|thot)\s+fule\b/i, /(গলা\s*ফুলে|জিহ্বা\s*ফুলে|ঠোঁট\s*ফুলে)/],
+  },
+  {
+    code: 'dehydration_unable_to_keep_fluids',
+    label: 'Severe dehydration or inability to keep fluids down',
+    patterns: [/\b(can'?t|cannot|unable\s+to)\s+keep\s+(water|fluids?|liquids?)\s+down\b/i, /পানি\s*ধরে\s*রাখতে\s*পারছে\s*না/],
+  },
+]
+
+const COMPOUND_RED_FLAG_RULES: readonly { code: string; label: string; groupA: readonly RegExp[]; groupB: readonly RegExp[] }[] = [
+  {
+    code: 'meningitis_or_sepsis_warning',
+    label: 'Fever with stiff neck, confusion, or non-blanching rash',
+    groupA: [/\b(fever|high\s+temp|jor|jwor)\b/i, /জ্বর/],
+    groupB: [/\b(stiff\s+neck|confusion|confused|purple\s+spots)\b/i, /(ঘাড়\s*শক্ত|বিভ্রান্ত)/],
+  },
+  {
+    code: 'dengue_or_hemorrhagic_warning',
+    label: 'Fever with bleeding, severe abdominal pain, or persistent vomiting',
+    groupA: [/\b(fever|high\s+temp|jor|jwor|dengue)\b/i, /(জ্বর|ডেঙ্গু)/],
+    groupB: [/\b(gum\s+bleeding|nose\s*bleed|severe\s+(?:stomach|abdominal)\s+pain|persistent\s+vomiting)\b/i, /(মাড়ি\s*থেকে\s*রক্ত|নাক\s*দিয়ে\s*রক্ত|তীব্র\s*পেটে\s*ব্যথা)/],
+  },
+  {
+    code: 'obstetric_warning',
+    label: 'Pregnancy warning signs (bleeding, severe pain, or vision changes)',
+    groupA: [/\b(pregnant|pregnancy)\b/i, /(গর্ভবতী|গর্ভাবস্থ)/],
+    groupB: [/\b(bleeding|severe\s+pain|blur(ry|red)\s+vision|severe\s+headache)\b/i, /(রক্তপাত|তীব্র\s*ব্যথা|ঝাপসা\s*দেখা)/],
+  },
+  {
+    code: 'pediatric_danger_sign',
+    label: 'Infant or young child danger signs',
+    groupA: [/\b(newborn|infant|baby|\b[1-9]\s*(?:month|week|day)s?\s*old)\b/i, /(নবজাতক|শিশু|বাচ্চা)/],
+    groupB: [/\b(fever|lethargic|unresponsive|unable\s+to\s+(?:feed|drink)|seizure)\b/i, /(জ্বর|খেতে\s*পারছে\s*না|নিস্তেজ)/],
   },
 ]
 
@@ -194,8 +244,8 @@ const VISIT_PREP: Record<'eye' | 'skin' | 'general', { en: string[]; bn: string[
       'এই লক্ষণগুলো কি স্ক্রিন স্ট্রেইন, শুষ্কতা নাকি সংক্রমণের কারণে হতে পারে?',
       'দৃষ্টিতে কী পরিবর্তন হলে দ্রুত আবার ডাক্তারের কাছে আসতে হবে?',
     ],
-    watchEn: ['Sudden vision loss, severe throbbing pain, or halos around lights', 'Eye redness/pain while wearing contact lenses'],
-    watchBn: ['হঠাৎ চোখে দেখা কমে যাওয়া বা তীব্র ব্যথা', 'কন্ট্যাক্ট লেন্স পরা অবস্থায় চোখ লাল ও ব্যথা হওয়া'],
+    watchEn: ['Sudden vision loss, severe throbbing pain with nausea, or halos around lights', 'Eye redness/pain while wearing contact lenses'],
+    watchBn: ['হঠাৎ চোখে দেখা কমে যাওয়া বা বমিভাবসহ তীব্র ব্যথা', 'কন্ট্যাক্ট লেন্স পরা অবস্থায় চোখ লাল ও ব্যথা হওয়া'],
   },
   skin: {
     en: [
@@ -222,8 +272,8 @@ const VISIT_PREP: Record<'eye' | 'skin' | 'general', { en: string[]; bn: string[
       'অপেক্ষার সময় জ্বর ও পানি পান কীভাবে পর্যবেক্ষণ করব?',
       'কোন সতর্কতা লক্ষণ দেখলে সাথে সাথে জরুরি বিভাগে যেতে হবে?',
     ],
-    watchEn: ['Chest pain/pressure, shortness of breath, fainting, or confusion', 'High fever > 3 days or inability to keep fluids down'],
-    watchBn: ['বুকে ব্যথা, শ্বাসকষ্ট বা অজ্ঞান হয়ে যাওয়া', '৩ দিনের বেশি তীব্র জ্বর বা পানি ধরে রাখতে না পারা'],
+    watchEn: ['Chest pain/pressure, shortness of breath, confusion, stiff neck, or fainting', 'High fever > 3 days, bleeding, or inability to keep fluids down'],
+    watchBn: ['বুকে ব্যথা, শ্বাসকষ্ট, ঘাড় শক্ত হওয়া বা অজ্ঞান হয়ে যাওয়া', '৩ দিনের বেশি তীব্র জ্বর, রক্তপাত বা পানি ধরে রাখতে না পারা'],
   },
 }
 
@@ -275,9 +325,9 @@ export function detectSymptomLanguage(text: string): 'en' | 'bn' | 'mixed' {
   return 'en'
 }
 
-export function detectClientRedFlags(text: string): { triggered: boolean; codes: string[]; labels: string[] } {
+export function detectClientRedFlags(text: string): { triggered: boolean; codes: string[]; labels: string[]; isCrisis: boolean } {
   const { affirmative } = splitAffirmativeAndNegated(text)
-  if (!affirmative.trim()) return { triggered: false, codes: [], labels: [] }
+  if (!affirmative.trim()) return { triggered: false, codes: [], labels: [], isCrisis: false }
   const codes: string[] = []
   const labels: string[] = []
   for (const rule of RED_FLAG_RULES) {
@@ -286,7 +336,15 @@ export function detectClientRedFlags(text: string): { triggered: boolean; codes:
       labels.push(rule.label)
     }
   }
-  return { triggered: codes.length > 0, codes, labels }
+  for (const compound of COMPOUND_RED_FLAG_RULES) {
+    if (compound.groupA.some((p) => p.test(affirmative)) && compound.groupB.some((p) => p.test(affirmative))) {
+      if (!codes.includes(compound.code)) {
+        codes.push(compound.code)
+        labels.push(compound.label)
+      }
+    }
+  }
+  return { triggered: codes.length > 0, codes, labels, isCrisis: codes.includes('self_harm_crisis') }
 }
 
 function combineText(transcript: string, answers: readonly IntakeClarifyingAnswer[]) {
@@ -301,7 +359,7 @@ function extractModifiers(text: string, answers: readonly IntakeClarifyingAnswer
     ?? null
 
   const severityAnswer = answers.find((a) => a.questionId === 'symptom-severity')
-  const promptAns = answers.find((a) => ['contact-lens-pain', 'fever-blisters', 'high-persistent-fever'].includes(a.answerValue))
+  const promptAns = answers.find((a) => ['contact-lens-pain', 'fever-blisters', 'high-persistent-fever', 'gi-hydration'].includes(a.answerValue))
   const progression = severityAnswer?.answerLabel
     ?? (promptAns ? 'Prompt clinical review advised' : PROGRESSION_PATTERNS.find((p) => p.pattern.test(text))?.label ?? null)
 
@@ -338,12 +396,20 @@ export function runMockSymptomIntake(
     const reasoning: IntakeReasoningDetails = {
       clinicalSummaryEn: `Immediate safety gate triggered on verified warning signs: ${redFlags.labels.join(', ')}.`,
       clinicalSummaryBn: `জরুরি সতর্কতা লক্ষণ শনাক্ত হয়েছে: ${redFlags.labels.join(', ')}।`,
-      urgencyRationaleEn: 'Urgent warning criteria matched; immediate in-person emergency evaluation required.',
-      urgencyRationaleBn: 'জরুরি সতর্কতার শর্ত মিলেছে; অবিলম্বে সরাসরি জরুরি চিকিৎসা প্রয়োজন।',
+      urgencyRationaleEn: redFlags.isCrisis
+        ? 'Crisis helpline & immediate safety support protocol activated.'
+        : 'Urgent warning criteria matched; immediate in-person emergency evaluation required.',
+      urgencyRationaleBn: redFlags.isCrisis
+        ? 'সংকট সহায়তা ও জরুরি নিরাপত্তা প্রোটোকল সক্রিয় করা হয়েছে।'
+        : 'জরুরি সতর্কতার শর্ত মিলেছে; অবিলম্বে সরাসরি জরুরি চিকিৎসা প্রয়োজন।',
       categoryScores: [],
       modifiers,
-      visitPrepQuestionsEn: ['Share exact onset time and symptom severity immediately upon arrival at emergency care.'],
-      visitPrepQuestionsBn: ['জরুরি বিভাগে পৌঁছে লক্ষণ শুরুর সময় ও তীব্রতা সাথে সাথে জানান।'],
+      visitPrepQuestionsEn: redFlags.isCrisis
+        ? ['Call 999 or Kaan Pete Roi (09612-119911) right away and ask someone trusted to stay with you.']
+        : ['Share exact onset time and symptom severity immediately upon arrival at emergency care.'],
+      visitPrepQuestionsBn: redFlags.isCrisis
+        ? ['এখনই ৯৯৯ বা কান পেতে রই (০৯৬১২-১১৯৯১১)-এ কল করুন এবং বিশ্বস্ত কারো পাশে থাকুন।']
+        : ['জরুরি বিভাগে পৌঁছে লক্ষণ শুরুর সময় ও তীব্রতা সাথে সাথে জানান।'],
       watchOutSignsEn: VISIT_PREP.general.watchEn,
       watchOutSignsBn: VISIT_PREP.general.watchBn,
       clarifyingRound: 1,
@@ -381,8 +447,8 @@ export function runMockSymptomIntake(
         uncertaintyLevel: 'low',
         fallbackUsed: false,
         fallbackReason: null,
-        explanationEn: URGENT_EN,
-        explanationBn: URGENT_BN,
+        explanationEn: redFlags.isCrisis ? CRISIS_EN : URGENT_EN,
+        explanationBn: redFlags.isCrisis ? CRISIS_BN : URGENT_BN,
         clarifyingAnswers: payload.clarifyingAnswers,
         reasoning,
       },
@@ -427,6 +493,10 @@ export function runMockSymptomIntake(
   if (payload.clarifyingAnswers.some((item) => item.answerValue === 'contact-lens-pain')) promptTriggers.push('contact lens pain or light sensitivity')
   if (payload.clarifyingAnswers.some((item) => item.answerValue === 'fever-blisters')) promptTriggers.push('fever or blisters with rash')
   if (payload.clarifyingAnswers.some((item) => item.answerValue === 'high-persistent-fever')) promptTriggers.push('persistent high fever')
+  if (payload.clarifyingAnswers.some((item) => item.answerValue === 'gi-hydration')) promptTriggers.push('hydration concern')
+  if (modifiers.contextTags.includes('Pregnancy context') || modifiers.contextTags.includes('Pediatric context')) {
+    promptTriggers.push('higher-priority patient group')
+  }
 
   const urgencyFlag: IntakeUrgency = promptTriggers.length > 0 ? 'prompt' : 'routine'
   const category = byId.get(categoryId) ?? generalCategory

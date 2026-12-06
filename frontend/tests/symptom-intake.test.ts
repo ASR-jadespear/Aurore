@@ -112,3 +112,23 @@ test('negated red flags do not falsely escalate and domain clarifying drives pro
   assert.equal(eyePrompt.assessment.intakeTrace?.reasoning?.categoryScores[0]?.categoryId, 'eye')
 })
 
+test('compound clinical red flags, crisis helpline protocol, and contraction negation guard behave safely', () => {
+  assert.equal(detectClientRedFlags("I don't have chest pain, just mild cough").triggered, false)
+  assert.equal(detectClientRedFlags('Not just chest pain, it feels heavy').triggered, true)
+  assert.ok(detectClientRedFlags('High fever with stiff neck and confusion').codes.includes('meningitis_or_sepsis_warning'))
+  assert.ok(detectClientRedFlags('Pregnant with bleeding and blurry vision').codes.includes('obstetric_warning'))
+
+  const crisis = runMockSymptomIntake({
+    patientId: 'demo-alex',
+    transcript: 'I want to end my life tonight',
+    inputChannel: 'text',
+    clarifyingAnswers: [],
+    finalize: false,
+  })
+  assert.equal(crisis.status, 'completed')
+  assert.equal(crisis.assessment.intakeTrace?.redFlagsTriggered, true)
+  assert.ok(crisis.assessment.intakeTrace?.redFlags.includes('self_harm_crisis'))
+  assert.match(crisis.assessment.intakeTrace?.explanationEn ?? '', /09612-119911/)
+})
+
+
