@@ -78,6 +78,35 @@ class IntakeClarifyingAnswer(WireModel):
     answer_label: Annotated[str, StringConstraints(min_length=1, max_length=240)]
 
 
+class CategoryFitScore(WireModel):
+    category_id: str
+    label: str
+    score: int
+    rationale_en: str
+    rationale_bn: str
+
+
+class IntakeModifiers(WireModel):
+    duration: str | None = None
+    progression: str | None = None
+    negated_symptoms: list[str] = Field(default_factory=list)
+    context_tags: list[str] = Field(default_factory=list)
+
+
+class IntakeReasoningDetails(WireModel):
+    clinical_summary_en: str
+    clinical_summary_bn: str
+    urgency_rationale_en: str
+    urgency_rationale_bn: str
+    category_scores: list[CategoryFitScore] = Field(default_factory=list)
+    modifiers: IntakeModifiers = Field(default_factory=IntakeModifiers)
+    visit_prep_questions_en: list[str] = Field(default_factory=list)
+    visit_prep_questions_bn: list[str] = Field(default_factory=list)
+    watch_out_signs_en: list[str] = Field(default_factory=list)
+    watch_out_signs_bn: list[str] = Field(default_factory=list)
+    clarifying_round: int = 1
+
+
 class IntakeTraceSummary(WireModel):
     trace_id: UUID
     input_channel: Literal["text", "voice_verified"]
@@ -96,6 +125,7 @@ class IntakeTraceSummary(WireModel):
     explanation_en: str
     explanation_bn: str
     clarifying_answers: list[IntakeClarifyingAnswer] = Field(default_factory=list)
+    reasoning: IntakeReasoningDetails | None = None
 
 
 class CompletedAssessment(WireModel):
@@ -159,6 +189,14 @@ class AiStatus(WireModel):
     deterministic_fallback_ready: Literal[True] = True
 
 
+class AiProbeResponse(WireModel):
+    medgemma_reachable: bool
+    medgemma_detail: str
+    asr_reachable: bool
+    asr_detail: str
+    checked_at: datetime
+
+
 class VoiceTranscribeResponse(WireModel):
     transcript: str
     detected_language: str
@@ -186,7 +224,7 @@ class SymptomIntakeRequest(WireModel):
     input_channel: Literal["text", "voice_verified"] = "text"
     asr_model: Annotated[str | None, StringConstraints(max_length=120)] = None
     detected_language: Annotated[str | None, StringConstraints(max_length=16)] = None
-    clarifying_answers: list[IntakeClarifyingAnswer] = Field(default_factory=list, max_length=5)
+    clarifying_answers: list[IntakeClarifyingAnswer] = Field(default_factory=list, max_length=10)
     finalize: bool = False
 
 
@@ -205,6 +243,7 @@ class ClarifyingIntakeResponse(WireModel):
     llm_model: str | None = None
     fallback_used: bool
     fallback_reason: str | None = None
+    reasoning: IntakeReasoningDetails | None = None
 
 
 class CompletedIntakeResponse(WireModel):

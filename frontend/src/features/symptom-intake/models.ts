@@ -2,6 +2,7 @@ import type {
   CompletedAssessment,
   ConsultationCategory,
   IntakeClarifyingAnswer,
+  IntakeReasoningDetails,
   IntakeUrgency,
   UncertaintyLevel,
 } from '@/features/assessment/models'
@@ -15,6 +16,14 @@ export type AiStatus = {
   asrConfigured: boolean
   asrCircuitOpen: boolean
   deterministicFallbackReady: true
+}
+
+export type AiProbeStatus = {
+  medgemmaReachable: boolean
+  medgemmaDetail: string
+  asrReachable: boolean
+  asrDetail: string
+  checkedAt: string
 }
 
 export type VoiceTranscription = {
@@ -63,6 +72,7 @@ export type ClarifyingIntakeResponse = {
   llmModel: string | null
   fallbackUsed: boolean
   fallbackReason: string | null
+  reasoning?: IntakeReasoningDetails | null
 }
 
 export type CompletedIntakeResponse = {

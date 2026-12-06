@@ -2,6 +2,10 @@ import { useEffect, useRef, useState } from 'react'
 
 import type { CompletedAssessment, IntakeClarifyingAnswer } from '@/features/assessment/models'
 import { DemoApiError, dataMode, demoPatientId } from '@/features/demo/api-client'
+import { apiDoctorProvider } from '@/features/doctor-discovery/api-provider'
+import { defaultDiscoveryFilters, discoverDoctors } from '@/features/doctor-discovery/matching'
+import { createMockDoctorProvider } from '@/features/doctor-discovery/mock-provider'
+import type { DoctorMatch } from '@/features/doctor-discovery/models'
 
 import {
   isVoiceRecordingSupported,
@@ -10,8 +14,9 @@ import {
   type RecordedClip,
 } from './audio-recorder'
 import { runMockSymptomIntake } from './fallback-engine'
-import { analyzeSymptomIntake, getAiStatus, transcribeVoiceAudio } from './intake-api'
+import { analyzeSymptomIntake, getAiStatus, probeAiStatus, transcribeVoiceAudio } from './intake-api'
 import type {
+  AiProbeStatus,
   AiStatus,
   ClarifyingIntakeResponse,
   UiLanguage,
@@ -29,9 +34,13 @@ const DEFAULT_OFFLINE_STATUS: AiStatus = {
   deterministicFallbackReady: true,
 }
 
+const discoveryProvider = dataMode === 'mock' ? createMockDoctorProvider(Date.now()) : apiDoctorProvider
+
 export function useSymptomIntake(recordCompletion: (session: CompletedAssessment) => Promise<void>) {
   const [language, setLanguage] = useState<UiLanguage>('en')
   const [aiStatus, setAiStatus] = useState<AiStatus>(DEFAULT_OFFLINE_STATUS)
+  const [probeResult, setProbeResult] = useState<AiProbeStatus | null>(null)
+  const [probing, setProbing] = useState(false)
   const [stage, setStage] = useState<IntakeStage>('compose')
   const [transcript, setTranscript] = useState('')
   const [inputChannel, setInputChannel] = useState<'text' | 'voice_verified'>('text')
@@ -47,8 +56,12 @@ export function useSymptomIntake(recordCompletion: (session: CompletedAssessment
   const [notice, setNotice] = useState<string | null>(null)
 
   const [clarifying, setClarifying] = useState<ClarifyingIntakeResponse | null>(null)
+  const [clarifyingHistory, setClarifyingHistory] = useState<IntakeClarifyingAnswer[]>([])
+  const [clarifyingRound, setClarifyingRound] = useState(1)
   const [selectedClarifying, setSelectedClarifying] = useState<Record<string, string>>({})
   const [completed, setCompleted] = useState<CompletedAssessment | null>(null)
+  const [topDoctors, setTopDoctors] = useState<DoctorMatch[]>([])
+  const [loadingDoctors, setLoadingDoctors] = useState(false)
 
   const recorderRef = useRef<ActiveVoiceRecorder | null>(null)
   const voiceSupported = isVoiceRecordingSupported()
@@ -66,6 +79,35 @@ export function useSymptomIntake(recordCompletion: (session: CompletedAssessment
     recorderRef.current?.cancel()
     recorderRef.current = null
   }, [])
+
+  async function runProbe() {
+    if (dataMode === 'mock' || probing) return
+    setProbing(true)
+    try {
+      const [status, probe] = await Promise.all([getAiStatus(), probeAiStatus()])
+      setAiStatus(status)
+      setProbeResult(probe)
+    } catch {
+      setError('Could not probe local AI/ASR endpoints.')
+    } finally {
+      setProbing(false)
+    }
+  }
+
+  async function loadTopDoctors(categoryId: string) {
+    setLoadingDoctors(true)
+    try {
+      const catalog = discoveryProvider.findDirectory
+        ? await discoveryProvider.findDirectory(categoryId, defaultDiscoveryFilters)
+        : await discoveryProvider.loadDirectory()
+      const matches = await discoverDoctors(discoveryProvider, catalog, categoryId, defaultDiscoveryFilters, Date.now())
+      setTopDoctors(matches.slice(0, 3))
+    } catch {
+      setTopDoctors([])
+    } finally {
+      setLoadingDoctors(false)
+    }
+  }
 
   async function processAudioClip(clip: { blob: Blob; filename: string }) {
     setError(null)
@@ -163,9 +205,16 @@ export function useSymptomIntake(recordCompletion: (session: CompletedAssessment
     setTranscript(sample)
     setTranscription(null)
     setInputChannel('text')
+    setClarifyingHistory([])
+    setClarifyingRound(1)
     setError(null)
     setNotice(null)
     if (stage !== 'compose') setStage('compose')
+  }
+
+  function editTranscript() {
+    setError(null)
+    setStage(transcription ? 'verify-transcript' : 'compose')
   }
 
   function selectClarifyingOption(questionId: string, optionValue: string) {
@@ -173,7 +222,7 @@ export function useSymptomIntake(recordCompletion: (session: CompletedAssessment
     setError(null)
   }
 
-  async function runAnalysis(options: { finalize: boolean; clarifyingAnswers: IntakeClarifyingAnswer[] }) {
+  async function runAnalysis(options: { finalize: boolean; clarifyingAnswers: IntakeClarifyingAnswer[]; nextRound: number }) {
     const cleaned = transcript.trim()
     if (cleaned.length < 2) {
       setError(
@@ -204,13 +253,22 @@ export function useSymptomIntake(recordCompletion: (session: CompletedAssessment
 
       if (response.status === 'needs-clarification') {
         setClarifying(response)
+        setClarifyingHistory(options.clarifyingAnswers)
+        setClarifyingRound(options.nextRound)
         setSelectedClarifying({})
         setStage('clarify')
       } else {
         await recordCompletion(response.assessment)
         setCompleted(response.assessment)
         setClarifying(null)
+        setClarifyingHistory([])
+        setClarifyingRound(1)
         setStage('completed')
+        if (!response.assessment.intakeTrace?.redFlagsTriggered) {
+          void loadTopDoctors(response.assessment.result.category.id)
+        } else {
+          setTopDoctors([])
+        }
       }
     } catch (err) {
       if (err instanceof DemoApiError) {
@@ -224,17 +282,17 @@ export function useSymptomIntake(recordCompletion: (session: CompletedAssessment
   }
 
   async function submitTranscript() {
-    await runAnalysis({ finalize: false, clarifyingAnswers: [] })
+    await runAnalysis({ finalize: false, clarifyingAnswers: [], nextRound: 1 })
   }
 
   async function submitClarifying(skip = false) {
-    const answers: IntakeClarifyingAnswer[] = []
+    const roundAnswers: IntakeClarifyingAnswer[] = []
     if (!skip && clarifying) {
       for (const question of clarifying.clarifyingQuestions) {
         const chosen = selectedClarifying[question.id]
         const option = question.options.find((item) => item.value === chosen)
         if (option) {
-          answers.push({
+          roundAnswers.push({
             questionId: question.id,
             questionLabel: question.promptEn,
             answerValue: option.value,
@@ -243,7 +301,17 @@ export function useSymptomIntake(recordCompletion: (session: CompletedAssessment
         }
       }
     }
-    await runAnalysis({ finalize: true, clarifyingAnswers: answers })
+    const mergedById = new Map<string, IntakeClarifyingAnswer>()
+    for (const prev of clarifyingHistory) mergedById.set(prev.questionId, prev)
+    for (const curr of roundAnswers) mergedById.set(curr.questionId, curr)
+    const accumulated = Array.from(mergedById.values())
+
+    const shouldFinalize = skip || clarifyingRound >= 2 || roundAnswers.length === 0
+    await runAnalysis({
+      finalize: shouldFinalize,
+      clarifyingAnswers: accumulated,
+      nextRound: clarifyingRound + 1,
+    })
   }
 
   function startOver() {
@@ -253,8 +321,11 @@ export function useSymptomIntake(recordCompletion: (session: CompletedAssessment
     setInputChannel('text')
     setTranscription(null)
     setClarifying(null)
+    setClarifyingHistory([])
+    setClarifyingRound(1)
     setSelectedClarifying({})
     setCompleted(null)
+    setTopDoctors([])
     setError(null)
     setNotice(null)
   }
@@ -263,6 +334,9 @@ export function useSymptomIntake(recordCompletion: (session: CompletedAssessment
     language,
     setLanguage,
     aiStatus,
+    probeResult,
+    probing,
+    runProbe,
     stage,
     transcript,
     inputChannel,
@@ -277,14 +351,19 @@ export function useSymptomIntake(recordCompletion: (session: CompletedAssessment
     error,
     notice,
     clarifying,
+    clarifyingHistory,
+    clarifyingRound,
     selectedClarifying,
     completed,
+    topDoctors,
+    loadingDoctors,
     startRecording,
     stopRecording,
     cancelRecording,
     uploadAudioFile,
     updateTranscript,
     applySampleText,
+    editTranscript,
     selectClarifyingOption,
     submitTranscript,
     submitClarifying,

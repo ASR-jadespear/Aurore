@@ -151,6 +151,12 @@ def _trace_summary(db: Session, session_id: UUID) -> s.IntakeTraceSummary | None
         for item in (trace.clarifying_qa_json or [])
         if isinstance(item, dict)
     ]
+    reasoning_obj = None
+    if isinstance(trace.reasoning_json, dict) and trace.reasoning_json:
+        try:
+            reasoning_obj = s.IntakeReasoningDetails.model_validate(trace.reasoning_json)
+        except Exception:
+            reasoning_obj = None
     return s.IntakeTraceSummary(
         trace_id=trace.id,
         input_channel=trace.input_channel,
@@ -169,6 +175,7 @@ def _trace_summary(db: Session, session_id: UUID) -> s.IntakeTraceSummary | None
         explanation_en=trace.explanation_en,
         explanation_bn=trace.explanation_bn,
         clarifying_answers=clarifying,
+        reasoning=reasoning_obj,
     )
 
 

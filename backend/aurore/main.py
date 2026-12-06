@@ -88,6 +88,20 @@ def get_ai_status(inference_client: InferenceDep, asr_client: ASRDep):
     )
 
 
+@router.get("/ai/probe", response_model=s.AiProbeResponse)
+def probe_ai_endpoints(inference_client: InferenceDep, asr_client: ASRDep):
+    from datetime import UTC, datetime
+    mg_ok, mg_detail = inference_client.probe_health()
+    asr_ok, asr_detail = asr_client.probe_health()
+    return s.AiProbeResponse(
+        medgemma_reachable=mg_ok,
+        medgemma_detail=mg_detail,
+        asr_reachable=asr_ok,
+        asr_detail=asr_detail,
+        checked_at=datetime.now(UTC),
+    )
+
+
 @router.post("/voice/transcribe", response_model=s.VoiceTranscribeResponse)
 def transcribe_voice(
     asr_client: ASRDep,

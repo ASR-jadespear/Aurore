@@ -1,4 +1,4 @@
-import { CalendarDays, Compass } from 'lucide-react'
+import { CalendarDays, Compass, ShieldAlert } from 'lucide-react'
 import { Link, useSearchParams } from 'react-router-dom'
 
 import { RecommendationExplanation } from '@/components/assessment/recommendation-explanation'
@@ -29,6 +29,15 @@ export function RecommendationsPage() {
           ? 'Explore all specialties in the fictional directory.'
           : 'Explore fictional providers in specialties permitted for your mock consultation category.'}
         actions={<Button asChild variant="outline" className="h-11 px-4"><Link to="/assessment">Start a new assessment</Link></Button>} />
+      {latest?.intakeTrace?.redFlagsTriggered && (
+        <div role="alert" className="flex items-start gap-3 rounded-2xl border-2 border-destructive/40 bg-destructive/5 p-4 text-sm">
+          <ShieldAlert className="mt-0.5 size-5 shrink-0 text-destructive" aria-hidden="true" />
+          <div>
+            <p className="font-semibold text-destructive">Urgent safety warning from your latest symptom intake</p>
+            <p className="mt-1 text-foreground">{latest.intakeTrace.explanationEn}</p>
+          </div>
+        </div>
+      )}
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1.5fr)_minmax(15rem,1fr)]">
         <Panel className="border-primary/15 bg-secondary">
           <div className="flex flex-wrap items-start justify-between gap-3">

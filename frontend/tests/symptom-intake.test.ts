@@ -75,3 +75,40 @@ test('mock symptom intake asks clarifying questions first and grounds category o
   assert.equal(step2.assessment.result.rule.id, 'ai-skin-navigation')
   assert.equal(step2.assessment.intakeTrace?.redFlagsTriggered, false)
 })
+
+test('negated red flags do not falsely escalate and domain clarifying drives prompt urgency', () => {
+  const negated = detectClientRedFlags('buke betha nei kintu 2 din dhore fever ar kashi')
+  assert.equal(negated.triggered, false)
+
+  const benign = runMockSymptomIntake({
+    patientId: 'demo-alex',
+    transcript: 'No chest pain or shortness of breath, just mild dry cough for 3 days',
+    inputChannel: 'text',
+    clarifyingAnswers: [],
+    finalize: true,
+  })
+  assert.equal(benign.status, 'completed')
+  assert.equal(benign.assessment.intakeMode, 'deterministic_rule')
+  assert.equal(benign.assessment.result.category.id, 'general')
+  assert.ok(benign.assessment.intakeTrace?.reasoning?.modifiers.negatedSymptoms.includes('Chest pain or pressure'))
+
+  const eyePrompt = runMockSymptomIntake({
+    patientId: 'demo-alex',
+    transcript: 'My left eye is red and uncomfortable',
+    inputChannel: 'text',
+    clarifyingAnswers: [
+      {
+        questionId: 'eye-warning-check',
+        questionLabel: 'Contact lens or light sensitivity?',
+        answerValue: 'contact-lens-pain',
+        answerLabel: 'Contact lens pain or strong light sensitivity',
+      },
+    ],
+    finalize: true,
+  })
+  assert.equal(eyePrompt.status, 'completed')
+  assert.equal(eyePrompt.assessment.result.category.id, 'eye')
+  assert.equal(eyePrompt.assessment.intakeTrace?.urgencyFlag, 'prompt')
+  assert.equal(eyePrompt.assessment.intakeTrace?.reasoning?.categoryScores[0]?.categoryId, 'eye')
+})
+

@@ -241,3 +241,72 @@ def test_asr_client_validates_audio_and_handles_pc2_worker_response():
     with pytest.raises(HTTPException) as empty:
         client.transcribe(audio_bytes=b"", filename="clip.m4a", content_type="audio/mp4")
     assert empty.value.status_code == 422
+
+
+def test_bilingual_negation_awareness_prevents_false_red_flag_escalation():
+    for phrase in (
+        "No chest pain or shortness of breath, just a dry cough for 3 days",
+        "buke betha nei kintu 2 din dhore kashi",
+        "কোনো বুকে ব্যথা নেই, শুধু সর্দি ও মাথা ব্যথা",
+    ):
+        flags = detect_red_flags(phrase)
+        assert flags.triggered is False, f"False red flag on negated phrase: {phrase}"
+
+    analyzed = deterministic_symptom_analyze(
+        "No chest pain, just dry cough for 3 days",
+        [],
+        ALLOWED_CATEGORIES,
+        finalize=False,
+    )
+    assert analyzed.red_flags_triggered is False
+    assert analyzed.mapped_category_id == "general"
+    assert analyzed.reasoning is not None
+    assert "Chest pain or pressure" in analyzed.reasoning.modifiers.negated_symptoms
+    assert analyzed.reasoning.modifiers.duration == "2–7 days"
+
+
+def test_outbound_medgemma_payload_masks_pii_and_supports_ollama_chat_fallback():
+    captured_payloads: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/chat/completions":
+            return httpx.Response(404)
+        assert request.url.path == "/api/chat"
+        captured_payloads.append(json.loads(request.content.decode("utf-8")))
+        return httpx.Response(
+            200,
+            json={
+                "message": {
+                    "content": json.dumps({
+                        "detected_symptoms": ["blurry vision"],
+                        "urgency_flag": "routine",
+                        "red_flags_detected": [],
+                        "follow_up_questions": [],
+                        "candidate_care_category_id": "eye",
+                        "confidence": "high",
+                        "explanation_en": "Eye care fits blurry vision.",
+                        "explanation_bn": "ঝাপসা দৃষ্টির জন্য চক্ষু যত্ন উপযুক্ত।",
+                        "visit_prep_questions_en": ["Should my lens power be rechecked?"],
+                    })
+                }
+            },
+        )
+
+    client = InferenceClient(
+        InferenceConfig(base_url="http://ollama.local:11434", model="medgemma2"),
+        transport=httpx.MockTransport(handler),
+    )
+    result = client.analyze_symptoms(
+        transcript="Call me at 01712345678 or mail patient.x@example.com about blurry vision",
+        clarifying_answers=[],
+        allowed_categories=ALLOWED_CATEGORIES,
+        finalize=True,
+    )
+    wire = json.dumps(captured_payloads)
+    assert "01712345678" not in wire
+    assert "patient.x@example.com" not in wire
+    assert "[PHONE]" in wire and "[EMAIL]" in wire
+    assert result.mapped_category_id == "eye"
+    assert result.reasoning is not None
+    assert result.reasoning.visit_prep_questions_en == ["Should my lens power be rechecked?"]
+

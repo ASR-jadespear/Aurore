@@ -1,6 +1,7 @@
 import { DemoApiError, demoApi, readApiErrorDetail } from '@/features/demo/api-client'
 
 import type {
+  AiProbeStatus,
   AiStatus,
   IntakeAnalyzeResponse,
   SymptomIntakeRequestPayload,
@@ -9,6 +10,10 @@ import type {
 
 export function getAiStatus() {
   return demoApi<AiStatus>('/ai/status')
+}
+
+export function probeAiStatus() {
+  return demoApi<AiProbeStatus>('/ai/probe')
 }
 
 export async function transcribeVoiceAudio(

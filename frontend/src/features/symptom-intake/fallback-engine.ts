@@ -1,18 +1,43 @@
 import { consultationCategories } from '../assessment/demo-questionnaire.ts'
-import type { CompletedAssessment, IntakeClarifyingAnswer, IntakeUrgency, UncertaintyLevel } from '../assessment/models.ts'
+import type {
+  CategoryFitScore,
+  CompletedAssessment,
+  IntakeClarifyingAnswer,
+  IntakeModifiers,
+  IntakeReasoningDetails,
+  IntakeUrgency,
+  UncertaintyLevel,
+} from '../assessment/models.ts'
 import type { ClarifyingQuestion, IntakeAnalyzeResponse, SymptomIntakeRequestPayload } from './models.ts'
 
 const BENGALI_CHAR_RE = /[\u0980-\u09FF]/
 const LATIN_CHAR_RE = /[A-Za-z]/
 
 const BANGLISH_HINTS = new Set([
-  'amar', 'ami', 'betha', 'byatha', 'jor', 'jwor', 'chokh', 'chokhe', 'chulkani',
-  'kashi', 'sordi', 'shashkosto', 'din', 'dhore', 'matha', 'buk', 'buke', 'twok', 'jhapsa', 'choshma',
+  'amar', 'amader', 'ami', 'betha', 'byatha', 'jor', 'jwor', 'chokh', 'chokhe', 'chulkani',
+  'kashi', 'sordi', 'shordi', 'shashkosto', 'shash', 'din', 'dhore', 'matha', 'buk', 'buke', 'twok',
+  'jhapsa', 'choshma', 'pet', 'pete', 'bomi', 'lal', 'fule', 'daat', 'daad', 'nei', 'nai', 'kintu', 'hapani',
 ])
 
-const DURATION_HINTS = [
-  'day', 'days', 'week', 'weeks', 'month', 'hour', 'today', 'yesterday',
-  'din', 'soptaho', 'mash', 'ajke', 'দিন', 'সপ্তাহ', 'মাস', 'আজ',
+const DURATION_PATTERNS: readonly { pattern: RegExp; label: string }[] = [
+  { pattern: /\b(today|tonight|this\s+morning|few\s+hours?|ajke)\b|ঘণ্টা|আজ/i, label: '< 24 hours / acute onset' },
+  { pattern: /\b([2-7]\s*days?|few\s+days?|couple\s+of\s+days?|gotokal|yesterday|[2-7]\s*din)\b|দিন/i, label: '2–7 days' },
+  { pattern: /\b(weeks?|soptaho|more\s+than\s+a\s+week)\b|সপ্তাহ/i, label: '1+ weeks' },
+  { pattern: /\b(months?|years?|chronic|mash|bochor)\b|মাস|বছর/i, label: 'Long-standing (weeks/months)' },
+]
+
+const PROGRESSION_PATTERNS: readonly { pattern: RegExp; label: string }[] = [
+  { pattern: /\b(worsening|getting\s+worse|spreading\s+fast|severe|intense)\b|বাড়ছে|বাড়ছে|তীব্র/i, label: 'Worsening / intense' },
+  { pattern: /\b(sudden|suddenly|abrupt|hothat)\b|হঠাৎ/i, label: 'Sudden onset' },
+  { pattern: /\b(gradual|slowly|intermittent|on\s+and\s+off)\b|মাঝে\s+মাঝে/i, label: 'Gradual / intermittent' },
+  { pattern: /\b(mild|manageable|slight|minor)\b|হালকা/i, label: 'Mild / manageable' },
+]
+
+const CONTEXT_TAG_RULES: readonly { pattern: RegExp; tag: string }[] = [
+  { pattern: /\b(screen|laptop|computer|phone|monitor|reading)\b|স্ক্রিন|মোবাইল/i, tag: 'Screen / near-work strain' },
+  { pattern: /\bcontact\s+lens(es)?\b|ল্যান্স|লেন্স/i, tag: 'Contact lens use' },
+  { pattern: /\b(soap|cream|lotion|detergent|cosmetic|food|allergy)\b|সাবান|ক্রিম|এলার্জি/i, tag: 'Possible product/allergen trigger' },
+  { pattern: /\b(after\s+eat(ing)?|meal|spicy|empty\s+stomach)\b|খাওয়ার/i, tag: 'Meal-related' },
 ]
 
 const URGENT_EN =
@@ -20,6 +45,10 @@ const URGENT_EN =
 
 const URGENT_BN =
   'আপনার বর্ণনায় জরুরি সতর্কতা লক্ষণ রয়েছে। এই প্রোটোটাইপ কোনো চিকিৎসা নির্ণয় বা জরুরি ট্রায়াজ দিতে পারে না। অনুগ্রহ করে অবিলম্বে নিকটস্থ হাসপাতালের জরুরি বিভাগে যান অথবা ৯৯৯-এ কল করুন।'
+
+const CLAUSE_SPLIT_RE = /[,;.\n!]+|\b(?:but|however|except|though|kintu|tobe)\b|\s+(?:কিন্তু|তবে)\s+/i
+const EN_NEGATION_RE = /\b(?:no|not|without|denies|denied|never|absence\s+of|free\s+of)\s+(.+)/i
+const BN_NEGATION_RE = /(.+?)\s+(?:nei|nai|chara|hoyni|na|নেই|নাই|ছাড়া|হয়নি|নয়)\b(?:\s+|$)/i
 
 const RED_FLAG_RULES: readonly { code: string; label: string; patterns: readonly RegExp[] }[] = [
   {
@@ -30,7 +59,7 @@ const RED_FLAG_RULES: readonly { code: string; label: string; patterns: readonly
   {
     code: 'breathing_distress',
     label: 'Severe breathing difficulty',
-    patterns: [/\b(can'?t|cannot|difficulty|trouble)\s+breath(e|ing)\b/i, /\bshortness\s+of\s+breath\b/i, /\b(shash\s*kosto|shashkosto)\b/i, /(শ্বাসকষ্ট|শ্বাস\s*নিতে\s*কষ্ট)/],
+    patterns: [/\b(can'?t|cannot|unable\s+to|hard\s+to|difficulty|trouble)\s+breath(e|ing)\b/i, /\bshortness\s+of\s+breath\b/i, /\b(shash\s*kosto|shashkosto)\b/i, /(শ্বাসকষ্ট|শ্বাস\s*নিতে\s*কষ্ট)/],
   },
   {
     code: 'neuro_or_consciousness_warning',
@@ -47,18 +76,27 @@ const RED_FLAG_RULES: readonly { code: string; label: string; patterns: readonly
     label: 'Sudden vision loss or eye chemical injury',
     patterns: [/\bsudden(ly)?\s+(blind|vision\s+loss|lost\s+vision)\b/i, /\b(chemical|acid)\s+in\s+(my\s+)?eye\b/i, /(হঠাৎ\s*চোখে\s*দেখা\s*বন্ধ|চোখে\s*এসিড)/],
   },
+  {
+    code: 'severe_allergic_swelling',
+    label: 'Throat or tongue swelling',
+    patterns: [/\b(throat|tongue)\s+(swelling|swollen|closing)\b/i, /\b(gola|jibha)\s+fule\b/i, /(গলা\s*ফুলে|জিহ্বা\s*ফুলে)/],
+  },
 ]
 
-const CONCEPT_RULES: readonly { concept: string; categoryId: 'eye' | 'skin' | 'general'; patterns: readonly RegExp[] }[] = [
-  { concept: 'Blurry or changed vision', categoryId: 'eye', patterns: [/\b(blur(ry|red)?\s*(vision|sight|eye)?|double\s+vision|vision\s+check)\b/i, /\bjhapsa\b/i, /ঝাপসা/] },
-  { concept: 'Eyewear or screen eye strain', categoryId: 'eye', patterns: [/\b(glasses|contact\s+lens(es)?|eyewear|eye\s+strain|screens?)\b/i, /\bchoshma\b/i, /চশমা/] },
-  { concept: 'Eye redness, dryness, or discomfort', categoryId: 'eye', patterns: [/\b(eye\s+(pain|itch(y|ing)?|red(ness)?|dry(ness)?|discomfort)|dry\s+eyes?|red\s+eye|itchy\s+eyes?)\b/i, /\bchokh(e|er)?\b/i, /চোখ/] },
-  { concept: 'Skin rash or bumps', categoryId: 'skin', patterns: [/\b(rash(es)?|hives|bumps|spots|patches)\b/i, /\bfuskuri\b/i, /(র‍্যাশ|ফুসকুড়ি)/] },
-  { concept: 'Skin itching or dryness', categoryId: 'skin', patterns: [/\b(itch(y|ing)?\s+skin|dry\s+skin|skin\s+(irritation|allergy|redness)|eczema)\b/i, /\b(chulkani|twok)\b/i, /(চুলকানি|ত্বক|চর্ম)/] },
-  { concept: 'Acne or skin routine concern', categoryId: 'skin', patterns: [/\b(acne|pimple(s)?|skin\s+(tone|texture|routine))\b/i, /\bbron\b/i, /ব্রণ/] },
-  { concept: 'Fever or chills', categoryId: 'general', patterns: [/\b(fever(ish)?|chills)\b/i, /\bjor\b/i, /জ্বর/] },
-  { concept: 'Headache or body ache', categoryId: 'general', patterns: [/\b(headache|body\s+ache|fatigue|tired|weakness)\b/i, /\bmatha\s*(betha|byatha)\b/i, /মাথা\s*(ব্যথা|ব্যাথা)/] },
-  { concept: 'Cough, cold, or sore throat', categoryId: 'general', patterns: [/\b(cough|cold|sore\s+throat|runny\s+nose)\b/i, /\b(kashi|sordi)\b/i, /(কাশি|সর্দি)/] },
+const CONCEPT_RULES: readonly { concept: string; categoryId: 'eye' | 'skin' | 'general'; weight: number; patterns: readonly RegExp[] }[] = [
+  { concept: 'Blurry vision or floaters', categoryId: 'eye', weight: 2, patterns: [/\b(blur(ry|red)?\s*(vision|sight|eye)?|double\s+vision|floaters?|vision\s+check)\b/i, /\bjhapsa\b/i, /ঝাপসা/] },
+  { concept: 'Eyewear or screen eye strain', categoryId: 'eye', weight: 2, patterns: [/\b(glasses|contact\s+lens(es)?|eyewear|eye\s+strain|screens?)\b/i, /\bchoshma\b/i, /চশমা|ল্যান্স|লেন্স/] },
+  { concept: 'Eye redness, dryness, discharge, or discomfort', categoryId: 'eye', weight: 2, patterns: [/\b(?:eyes?|eyelids?)(?:\s+\w+){0,3}\s+(?:pain|hurts?|ache|itch(?:y|ing)?|red(?:ness)?|dry(?:ness)?|discharge|discomfort|uncomfortable|sore)\b/i, /\b(pink\s+eye|conjunctivitis|dry\s+eyes?|red\s+eyes?|itchy\s+eyes?)\b/i, /\bchokh(e|er)?\b/i, /চোখ/] },
+  { concept: 'Eye light sensitivity', categoryId: 'eye', weight: 2, patterns: [/\b(light\s+sensitiv(e|ity)|photophobia|glare)\b/i, /আলো\s*সহ্য/] },
+  { concept: 'Skin rash, hives, or fungal patches', categoryId: 'skin', weight: 2, patterns: [/\b(rash(es)?|hives|bumps|spots|patches|ringworm|fungal|blisters?)\b/i, /\b(fuskuri|daat|daad)\b/i, /(র‍্যাশ|ফুসকুড়ি|দাদ|আমবাত)/] },
+  { concept: 'Skin itching, dryness, or allergy', categoryId: 'skin', weight: 2, patterns: [/\b(?:skin|scalp)(?:\s+\w+){0,3}\s+(?:itch(?:y|ing)?|dry(?:ness)?|irritat(?:ed|ing|ion)|allergy|red(?:ness)?|uncomfortable)\b/i, /\b(itch(y|ing)?\s+skin|dry\s+skin|eczema)\b/i, /\b(chulkani|twok)\b/i, /(চুলকানি|ত্বক|চর্ম|এলার্জি)/] },
+  { concept: 'Acne, pigmentation, or scalp/hair concern', categoryId: 'skin', weight: 2, patterns: [/\b(acne|pimple(s)?|dandruff|hair\s+fall|skin\s+(tone|texture|routine))\b/i, /\b(bron|khushki)\b/i, /(ব্রণ|খুশকি|চুল\s*পড়া)/] },
+  { concept: 'Fever or chills', categoryId: 'general', weight: 2, patterns: [/\b(fever(ish)?|chills)\b/i, /\b(jor|jwor)\b/i, /জ্বর/] },
+  { concept: 'Headache, migraine, or dizziness', categoryId: 'general', weight: 2, patterns: [/\b(headache|migraine|dizz(y|iness)|vertigo)\b/i, /\bmatha\s*(betha|byatha|ghora)\b/i, /মাথা\s*(ব্যথা|ব্যাথা|ঘোরা)|মাইগ্রেন/] },
+  { concept: 'Body ache, joint pain, or fatigue', categoryId: 'general', weight: 1, patterns: [/\b(body\s+ache|joint\s+pain|back\s+pain|fatigue|tired|weakness)\b/i, /\b(durbol|komor\s*betha)\b/i, /শরীর\s*ব্যথা|দুর্বল/] },
+  { concept: 'Cough, cold, sinus, or sore throat', categoryId: 'general', weight: 2, patterns: [/\b(cough|cold|sore\s+throat|runny\s+nose|sinus|wheezing)\b/i, /\b(kashi|sordi|hapani)\b/i, /(কাশি|সর্দি|গলা\s*ব্যথা|হাঁপানি)/] },
+  { concept: 'Stomach discomfort, acidity, or nausea', categoryId: 'general', weight: 2, patterns: [/\b(stomach\s*(ache|pain)|nausea|vomit(ing)?|diarrhea|acidity|indigestion)\b/i, /\b(pet(e)?\s*betha|bomi|patla\s*paykhana)\b/i, /(পেট|বমি|অ্যাসিডিটি|পাতলা\s*পায়খানা)/] },
+  { concept: 'Urinary or hydration concern', categoryId: 'general', weight: 2, patterns: [/\b(burning\s+urination|dehydration)\b/i, /প্রস্রাবে\s*জ্বালা/] },
 ]
 
 const CLARIFYING_DURATION: ClarifyingQuestion = {
@@ -96,6 +134,39 @@ const CLARIFYING_AREA: ClarifyingQuestion = {
   ],
 }
 
+const CLARIFYING_EYE: ClarifyingQuestion = {
+  id: 'eye-warning-check',
+  promptEn: 'Do you notice light sensitivity, sticky discharge, or contact-lens pain?',
+  promptBn: 'চোখে কি আলো সহ্য করতে কষ্ট, ময়লা বা কন্ট্যাক্ট লেন্স জনিত ব্যথা আছে?',
+  options: [
+    { value: 'screen-dryness', labelEn: 'Mostly dryness, fatigue, or blurred focus', labelBn: 'মূলত শুষ্কতা, ক্লান্তি বা ঝাপসা দেখা' },
+    { value: 'itchy-red', labelEn: 'Redness, watering, or mild discharge', labelBn: 'চোখ লাল, পানি পড়া বা হালকা ময়লা' },
+    { value: 'contact-lens-pain', labelEn: 'Contact lens pain or strong light sensitivity', labelBn: 'কন্ট্যাক্ট লেন্সে ব্যথা বা আলোতে তীব্র কষ্ট' },
+  ],
+}
+
+const CLARIFYING_SKIN: ClarifyingQuestion = {
+  id: 'skin-systemic-check',
+  promptEn: 'Is the skin issue localized, linked to a new product, or paired with fever/blisters?',
+  promptBn: 'ত্বকের সমস্যা কি নির্দিষ্ট স্থানে, নতুন পণ্যের কারণে, নাকি জ্বর/ফোস্কাসহ?',
+  options: [
+    { value: 'localized-itch', labelEn: 'Localized itching, dryness, or small rash', labelBn: 'ছোট অংশে চুলকানি, শুষ্কতা বা র‍্যাশ' },
+    { value: 'spreading-product', labelEn: 'Spreading or after a new soap, cream, or food', labelBn: 'ছড়াচ্ছে বা নতুন সাবান/ক্রিম/খাবারের পর' },
+    { value: 'fever-blisters', labelEn: 'Painful blisters or fever alongside rash', labelBn: 'র‍্যাশের সাথে জ্বর বা ব্যথাযুক্ত ফোস্কা' },
+  ],
+}
+
+const CLARIFYING_GENERAL: ClarifyingQuestion = {
+  id: 'general-systemic-check',
+  promptEn: 'Are any of these additional details present right now?',
+  promptBn: 'বর্তমানে নিচের কোনো লক্ষণ কি এর সাথে যুক্ত আছে?',
+  options: [
+    { value: 'mild-viral', labelEn: 'Mild cold, tiredness, or manageable ache', labelBn: 'হালকা সর্দি, ক্লান্তি বা সহনীয় ব্যথা' },
+    { value: 'gi-hydration', labelEn: 'Stomach upset or trouble keeping fluids', labelBn: 'পেটের অস্বস্তি বা পানি ধরে রাখতে কষ্ট' },
+    { value: 'high-persistent-fever', labelEn: 'High fever (> 3 days) or rapidly worsening', labelBn: '৩+ দিনের তীব্র জ্বর বা দ্রুত অবনতি' },
+  ],
+}
+
 const EXPLANATIONS: Record<'eye' | 'skin' | 'general', { en: string; bn: string }> = {
   eye: {
     en: 'Based on your verified description, Eye care (Ophthalmology) is the closest mock navigation category. This is navigation support only, not a medical diagnosis.',
@@ -111,6 +182,89 @@ const EXPLANATIONS: Record<'eye' | 'skin' | 'general', { en: string; bn: string 
   },
 }
 
+const VISIT_PREP: Record<'eye' | 'skin' | 'general', { en: string[]; bn: string[]; watchEn: string[]; watchBn: string[] }> = {
+  eye: {
+    en: [
+      'Should my eye pressure, tear film, or lens prescription be checked today?',
+      'Could these symptoms stem from screen strain, dryness, or mild conjunctivitis?',
+      'Which warning signs in vision mean I should seek urgent re-evaluation?',
+    ],
+    bn: [
+      'আজ কি চোখের পাওয়ার, টিয়ার-ফিল্ম বা চোখের চাপ পরীক্ষা করা প্রয়োজন?',
+      'এই লক্ষণগুলো কি স্ক্রিন স্ট্রেইন, শুষ্কতা নাকি সংক্রমণের কারণে হতে পারে?',
+      'দৃষ্টিতে কী পরিবর্তন হলে দ্রুত আবার ডাক্তারের কাছে আসতে হবে?',
+    ],
+    watchEn: ['Sudden vision loss, severe throbbing pain, or halos around lights', 'Eye redness/pain while wearing contact lenses'],
+    watchBn: ['হঠাৎ চোখে দেখা কমে যাওয়া বা তীব্র ব্যথা', 'কন্ট্যাক্ট লেন্স পরা অবস্থায় চোখ লাল ও ব্যথা হওয়া'],
+  },
+  skin: {
+    en: [
+      'Could a new soap, detergent, climate shift, or allergen be triggering this?',
+      'Do I need a gentle barrier moisturizer or targeted topical check?',
+      'What signs of spreading infection should prompt an earlier return?',
+    ],
+    bn: [
+      'নতুন সাবান, ডিটারজেন্ট, আবহাওয়া বা এলার্জি কি এর কারণ হতে পারে?',
+      'এটির জন্য কি মৃদু ময়েশ্চারাইজার নাকি নির্দিষ্ট পরীক্ষা প্রয়োজন?',
+      'কোন সংক্রমণের লক্ষণ দেখলে দ্রুত চিকিৎসকের কাছে যেতে হবে?',
+    ],
+    watchEn: ['Lip/tongue/throat swelling or breathing trouble', 'Fever, rapidly spreading painful blisters, or pus'],
+    watchBn: ['ঠোঁট, জিহ্বা বা গলা ফুলে যাওয়া', 'জ্বর বা দ্রুত ছড়ানো ব্যথাযুক্ত ফোস্কা'],
+  },
+  general: {
+    en: [
+      'Do these symptoms suggest a viral course or need routine lab work?',
+      'How should I monitor fever, hydration, and rest safely?',
+      'What warning signs require immediate hospital emergency evaluation?',
+    ],
+    bn: [
+      'এই লক্ষণগুলো কি সাধারণ ভাইরাসজনিত নাকি প্রাথমিক পরীক্ষা প্রয়োজন?',
+      'অপেক্ষার সময় জ্বর ও পানি পান কীভাবে পর্যবেক্ষণ করব?',
+      'কোন সতর্কতা লক্ষণ দেখলে সাথে সাথে জরুরি বিভাগে যেতে হবে?',
+    ],
+    watchEn: ['Chest pain/pressure, shortness of breath, fainting, or confusion', 'High fever > 3 days or inability to keep fluids down'],
+    watchBn: ['বুকে ব্যথা, শ্বাসকষ্ট বা অজ্ঞান হয়ে যাওয়া', '৩ দিনের বেশি তীব্র জ্বর বা পানি ধরে রাখতে না পারা'],
+  },
+}
+
+export function splitAffirmativeAndNegated(text: string): { affirmative: string; negated: string[] } {
+  const affirmativeParts: string[] = []
+  const negated: string[] = []
+
+  for (const rawClause of text.split(CLAUSE_SPLIT_RE)) {
+    let clause = rawClause.trim()
+    if (!clause) continue
+
+    const enMatch = EN_NEGATION_RE.exec(clause)
+    if (enMatch) {
+      const span = enMatch[1]
+      for (const rf of RED_FLAG_RULES) {
+        if (rf.patterns.some((p) => p.test(span)) && !negated.includes(rf.label)) negated.push(rf.label)
+      }
+      for (const c of CONCEPT_RULES) {
+        if (c.patterns.some((p) => p.test(span)) && !negated.includes(c.concept)) negated.push(c.concept)
+      }
+      clause = clause.slice(0, enMatch.index).trim()
+    }
+
+    const bnMatch = clause ? BN_NEGATION_RE.exec(clause) : null
+    if (bnMatch) {
+      const span = bnMatch[1]
+      for (const rf of RED_FLAG_RULES) {
+        if (rf.patterns.some((p) => p.test(span)) && !negated.includes(rf.label)) negated.push(rf.label)
+      }
+      for (const c of CONCEPT_RULES) {
+        if (c.patterns.some((p) => p.test(span)) && !negated.includes(c.concept)) negated.push(c.concept)
+      }
+      clause = clause.slice(bnMatch.index + bnMatch[0].length).trim()
+    }
+
+    if (clause) affirmativeParts.push(clause)
+  }
+
+  return { affirmative: affirmativeParts.join(' ; '), negated }
+}
+
 export function detectSymptomLanguage(text: string): 'en' | 'bn' | 'mixed' {
   const hasBn = BENGALI_CHAR_RE.test(text)
   const hasLatin = LATIN_CHAR_RE.test(text)
@@ -122,10 +276,12 @@ export function detectSymptomLanguage(text: string): 'en' | 'bn' | 'mixed' {
 }
 
 export function detectClientRedFlags(text: string): { triggered: boolean; codes: string[]; labels: string[] } {
+  const { affirmative } = splitAffirmativeAndNegated(text)
+  if (!affirmative.trim()) return { triggered: false, codes: [], labels: [] }
   const codes: string[] = []
   const labels: string[] = []
   for (const rule of RED_FLAG_RULES) {
-    if (rule.patterns.some((pattern) => pattern.test(text))) {
+    if (rule.patterns.some((pattern) => pattern.test(affirmative))) {
       codes.push(rule.code)
       labels.push(rule.label)
     }
@@ -135,7 +291,34 @@ export function detectClientRedFlags(text: string): { triggered: boolean; codes:
 
 function combineText(transcript: string, answers: readonly IntakeClarifyingAnswer[]) {
   if (!answers.length) return transcript.trim()
-  return `${transcript.trim()} ${answers.map((a) => `${a.questionLabel}: ${a.answerLabel}`).join(' ')}`
+  return `${transcript.trim()} ; ${answers.map((a) => `${a.questionLabel}: ${a.answerLabel}`).join(' ; ')}`
+}
+
+function extractModifiers(text: string, answers: readonly IntakeClarifyingAnswer[], negated: string[]): IntakeModifiers {
+  const durationAnswer = answers.find((a) => a.questionId === 'symptom-duration')
+  const duration = durationAnswer?.answerLabel
+    ?? DURATION_PATTERNS.find((d) => d.pattern.test(text))?.label
+    ?? null
+
+  const severityAnswer = answers.find((a) => a.questionId === 'symptom-severity')
+  const promptAns = answers.find((a) => ['contact-lens-pain', 'fever-blisters', 'high-persistent-fever'].includes(a.answerValue))
+  const progression = severityAnswer?.answerLabel
+    ?? (promptAns ? 'Prompt clinical review advised' : PROGRESSION_PATTERNS.find((p) => p.pattern.test(text))?.label ?? null)
+
+  const contextTags = CONTEXT_TAG_RULES.filter((r) => r.pattern.test(text)).map((r) => r.tag)
+  if (answers.some((a) => a.answerValue === 'contact-lens-pain') && !contextTags.includes('Contact lens use')) {
+    contextTags.push('Contact lens use')
+  }
+  if (answers.some((a) => a.answerValue === 'spreading-product') && !contextTags.includes('Possible product/allergen trigger')) {
+    contextTags.push('Possible product/allergen trigger')
+  }
+
+  return {
+    duration,
+    progression,
+    negatedSymptoms: negated.slice(0, 6),
+    contextTags: contextTags.slice(0, 6),
+  }
 }
 
 export function runMockSymptomIntake(
@@ -143,13 +326,28 @@ export function runMockSymptomIntake(
   now = new Date().toISOString(),
 ): IntakeAnalyzeResponse {
   const combined = combineText(payload.transcript, payload.clarifyingAnswers)
+  const { affirmative, negated } = splitAffirmativeAndNegated(combined)
   const detectedLanguage = payload.detectedLanguage ?? detectSymptomLanguage(payload.transcript)
+  const modifiers = extractModifiers(combined, payload.clarifyingAnswers, negated)
   const redFlags = detectClientRedFlags(combined)
   const byId = new Map(consultationCategories.map((cat) => [cat.id, cat]))
   const generalCategory = byId.get('general')!
 
   if (redFlags.triggered) {
     const id = `mock-intake-${Date.now()}`
+    const reasoning: IntakeReasoningDetails = {
+      clinicalSummaryEn: `Immediate safety gate triggered on verified warning signs: ${redFlags.labels.join(', ')}.`,
+      clinicalSummaryBn: `জরুরি সতর্কতা লক্ষণ শনাক্ত হয়েছে: ${redFlags.labels.join(', ')}।`,
+      urgencyRationaleEn: 'Urgent warning criteria matched; immediate in-person emergency evaluation required.',
+      urgencyRationaleBn: 'জরুরি সতর্কতার শর্ত মিলেছে; অবিলম্বে সরাসরি জরুরি চিকিৎসা প্রয়োজন।',
+      categoryScores: [],
+      modifiers,
+      visitPrepQuestionsEn: ['Share exact onset time and symptom severity immediately upon arrival at emergency care.'],
+      visitPrepQuestionsBn: ['জরুরি বিভাগে পৌঁছে লক্ষণ শুরুর সময় ও তীব্রতা সাথে সাথে জানান।'],
+      watchOutSignsEn: VISIT_PREP.general.watchEn,
+      watchOutSignsBn: VISIT_PREP.general.watchBn,
+      clarifyingRound: 1,
+    }
     const assessment: CompletedAssessment = {
       id,
       status: 'completed',
@@ -176,7 +374,7 @@ export function runMockSymptomIntake(
         userVerifiedTranscript: payload.transcript.trim(),
         extractedSymptoms: redFlags.labels,
         llmModel: 'deterministic-safety-gate',
-        promptVersion: 'feature1-v1',
+        promptVersion: 'feature1-v2',
         urgencyFlag: 'urgent_escalation',
         redFlagsTriggered: true,
         redFlags: redFlags.codes,
@@ -186,6 +384,7 @@ export function runMockSymptomIntake(
         explanationEn: URGENT_EN,
         explanationBn: URGENT_BN,
         clarifyingAnswers: payload.clarifyingAnswers,
+        reasoning,
       },
     }
     return { status: 'completed', assessment }
@@ -193,16 +392,21 @@ export function runMockSymptomIntake(
 
   const matchedSymptoms: string[] = []
   const hits: Record<'eye' | 'skin' | 'general', number> = { eye: 0, skin: 0, general: 0 }
+  const byCatConcepts: Record<'eye' | 'skin' | 'general', string[]> = { eye: [], skin: [], general: [] }
+
   for (const rule of CONCEPT_RULES) {
-    if (rule.patterns.some((pattern) => pattern.test(combined))) {
-      matchedSymptoms.push(rule.concept)
-      hits[rule.categoryId] += 1
+    if (rule.patterns.some((pattern) => pattern.test(affirmative))) {
+      if (!matchedSymptoms.includes(rule.concept)) matchedSymptoms.push(rule.concept)
+      if (!byCatConcepts[rule.categoryId].includes(rule.concept)) byCatConcepts[rule.categoryId].push(rule.concept)
+      hits[rule.categoryId] += rule.weight
     }
   }
   for (const ans of payload.clarifyingAnswers) {
     if (ans.questionId === 'primary-focus-area' && (ans.answerValue === 'eye' || ans.answerValue === 'skin' || ans.answerValue === 'general')) {
-      hits[ans.answerValue] += 3
-    }
+      hits[ans.answerValue] += 4
+    } else if (ans.questionId === 'eye-warning-check') hits.eye += 2
+    else if (ans.questionId === 'skin-systemic-check') hits.skin += 2
+    else if (ans.questionId === 'general-systemic-check') hits.general += 2
   }
 
   const ranked = (Object.entries(hits) as ['eye' | 'skin' | 'general', number][])
@@ -213,37 +417,94 @@ export function runMockSymptomIntake(
   let uncertainty: UncertaintyLevel = 'high'
   if (ranked.length === 1 || (ranked.length > 1 && ranked[0][1] > ranked[1][1])) {
     categoryId = ranked[0][0]
-    uncertainty = ranked[0][1] >= 2 || payload.clarifyingAnswers.length > 0 ? 'low' : 'medium'
+    const lead = ranked[0][1]
+    const runner = ranked[1]?.[1] ?? 0
+    uncertainty = lead >= 3 || (lead - runner >= 2 && payload.clarifyingAnswers.length > 0) ? 'low' : 'medium'
   }
 
-  const urgencyFlag: IntakeUrgency = payload.clarifyingAnswers.some((item) => item.answerValue === 'worsening')
-    ? 'prompt'
-    : 'routine'
+  const promptTriggers: string[] = []
+  if (payload.clarifyingAnswers.some((item) => item.answerValue === 'worsening')) promptTriggers.push('worsening course')
+  if (payload.clarifyingAnswers.some((item) => item.answerValue === 'contact-lens-pain')) promptTriggers.push('contact lens pain or light sensitivity')
+  if (payload.clarifyingAnswers.some((item) => item.answerValue === 'fever-blisters')) promptTriggers.push('fever or blisters with rash')
+  if (payload.clarifyingAnswers.some((item) => item.answerValue === 'high-persistent-fever')) promptTriggers.push('persistent high fever')
+
+  const urgencyFlag: IntakeUrgency = promptTriggers.length > 0 ? 'prompt' : 'routine'
   const category = byId.get(categoryId) ?? generalCategory
   const exp = EXPLANATIONS[categoryId]
+  const prep = VISIT_PREP[categoryId]
 
-  if (!payload.finalize && payload.clarifyingAnswers.length === 0) {
-    const lower = combined.toLowerCase()
+  const categoryScores: CategoryFitScore[] = (['eye', 'skin', 'general'] as const)
+    .map((id) => {
+      const cat = byId.get(id)!
+      const catConcepts = byCatConcepts[id]
+      return {
+        categoryId: id,
+        label: cat.label,
+        score: hits[id],
+        rationaleEn: catConcepts.length
+          ? `Matched signals: ${catConcepts.slice(0, 2).join(', ')}.`
+          : id === categoryId && hits[id] === 0
+            ? 'Safest general starting point for broad symptoms.'
+            : 'No direct category-specific signals detected.',
+        rationaleBn: catConcepts.length
+          ? `শনাক্তকৃত লক্ষণ: ${catConcepts.slice(0, 2).join(', ')}।`
+          : 'সরাসরি কোনো নির্দিষ্ট লক্ষণ শনাক্ত হয়নি।',
+      }
+    })
+    .sort((a, b) => b.score - a.score)
+
+  const roundNum = payload.clarifyingAnswers.length === 0 ? 1 : payload.clarifyingAnswers.length < 3 ? 2 : 3
+  const reasoning: IntakeReasoningDetails = {
+    clinicalSummaryEn: `Identified ${matchedSymptoms.slice(0, 3).join(', ') || 'general complaint'} with ${uncertainty} ambiguity and routed to ${category.label}.`,
+    clinicalSummaryBn: `শনাক্তকৃত লক্ষণ পর্যালোচনায় ${category.label} বিভাগ নির্ধারণ করা হয়েছে।`,
+    urgencyRationaleEn: promptTriggers.length
+      ? `Prompt in-person evaluation advised (24–48h) due to ${promptTriggers.join('; ')}.`
+      : 'No urgent warning signs detected; suitable for a routine scheduled consultation.',
+    urgencyRationaleBn: promptTriggers.length
+      ? 'দ্রুত সরাসরি চিকিৎসকের পরামর্শ (২৪–৪৮ ঘণ্টার মধ্যে) নেওয়ার পরামর্শ দেওয়া হলো।'
+      : 'কোনো জরুরি সতর্কতা লক্ষণ পাওয়া যায়নি; নিয়মিত কনসালটেশনের জন্য উপযুক্ত।',
+    categoryScores,
+    modifiers,
+    visitPrepQuestionsEn: prep.en,
+    visitPrepQuestionsBn: prep.bn,
+    watchOutSignsEn: prep.watchEn,
+    watchOutSignsBn: prep.watchBn,
+    clarifyingRound: roundNum,
+  }
+
+  const answeredIds = new Set(payload.clarifyingAnswers.map((a) => a.questionId))
+  const hasDomain = answeredIds.has('eye-warning-check') || answeredIds.has('skin-systemic-check') || answeredIds.has('general-systemic-check')
+  const domainQ = categoryId === 'eye' ? CLARIFYING_EYE : categoryId === 'skin' ? CLARIFYING_SKIN : CLARIFYING_GENERAL
+
+  if (!payload.finalize && payload.clarifyingAnswers.length < 3) {
     const clarifying: ClarifyingQuestion[] = []
-    if (uncertainty === 'high') clarifying.push(CLARIFYING_AREA)
-    if (!DURATION_HINTS.some((hint) => lower.includes(hint))) clarifying.push(CLARIFYING_DURATION)
-    if (clarifying.length < 2) clarifying.push(CLARIFYING_IMPACT)
+    if (payload.clarifyingAnswers.length === 0) {
+      if (uncertainty === 'high') clarifying.push(CLARIFYING_AREA)
+      if (!modifiers.duration) clarifying.push(CLARIFYING_DURATION)
+      if (clarifying.length < 2) clarifying.push(CLARIFYING_IMPACT)
+      if (clarifying.length < 2 && !hasDomain) clarifying.push(domainQ)
+    } else if (!hasDomain && (uncertainty !== 'low' || payload.clarifyingAnswers.length === 1)) {
+      clarifying.push(domainQ)
+    }
 
-    return {
-      status: 'needs-clarification',
-      detectedLanguage,
-      extractedSymptoms: matchedSymptoms.length ? matchedSymptoms : ['General symptom description recorded'],
-      urgencyFlag,
-      redFlagsTriggered: false,
-      redFlags: [],
-      uncertaintyLevel: uncertainty,
-      preliminaryCategory: category,
-      clarifyingQuestions: clarifying.slice(0, 3),
-      explanationEn: exp.en,
-      explanationBn: exp.bn,
-      llmModel: 'deterministic-fallback',
-      fallbackUsed: true,
-      fallbackReason: 'mock_mode',
+    if (clarifying.length > 0) {
+      return {
+        status: 'needs-clarification',
+        detectedLanguage,
+        extractedSymptoms: matchedSymptoms.length ? matchedSymptoms : ['General symptom description recorded'],
+        urgencyFlag,
+        redFlagsTriggered: false,
+        redFlags: [],
+        uncertaintyLevel: uncertainty,
+        preliminaryCategory: category,
+        clarifyingQuestions: clarifying.slice(0, 2),
+        explanationEn: exp.en,
+        explanationBn: exp.bn,
+        llmModel: 'deterministic-fallback',
+        fallbackUsed: true,
+        fallbackReason: 'mock_mode',
+        reasoning,
+      }
     }
   }
 
@@ -274,7 +535,7 @@ export function runMockSymptomIntake(
       userVerifiedTranscript: payload.transcript.trim(),
       extractedSymptoms: matchedSymptoms.length ? matchedSymptoms : ['General symptom description recorded'],
       llmModel: 'deterministic-fallback',
-      promptVersion: 'feature1-v1',
+      promptVersion: 'feature1-v2',
       urgencyFlag,
       redFlagsTriggered: false,
       redFlags: [],
@@ -284,6 +545,7 @@ export function runMockSymptomIntake(
       explanationEn: exp.en,
       explanationBn: exp.bn,
       clarifyingAnswers: payload.clarifyingAnswers,
+      reasoning,
     },
   }
   return { status: 'completed', assessment }

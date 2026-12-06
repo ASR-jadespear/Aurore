@@ -50,6 +50,35 @@ export type IntakeClarifyingAnswer = {
   answerLabel: string
 }
 
+export type CategoryFitScore = {
+  categoryId: string
+  label: string
+  score: number
+  rationaleEn: string
+  rationaleBn: string
+}
+
+export type IntakeModifiers = {
+  duration: string | null
+  progression: string | null
+  negatedSymptoms: readonly string[]
+  contextTags: readonly string[]
+}
+
+export type IntakeReasoningDetails = {
+  clinicalSummaryEn: string
+  clinicalSummaryBn: string
+  urgencyRationaleEn: string
+  urgencyRationaleBn: string
+  categoryScores: readonly CategoryFitScore[]
+  modifiers: IntakeModifiers
+  visitPrepQuestionsEn: readonly string[]
+  visitPrepQuestionsBn: readonly string[]
+  watchOutSignsEn: readonly string[]
+  watchOutSignsBn: readonly string[]
+  clarifyingRound: number
+}
+
 export type IntakeTraceSummary = {
   traceId: string
   inputChannel: 'text' | 'voice_verified'
@@ -68,6 +97,7 @@ export type IntakeTraceSummary = {
   explanationEn: string
   explanationBn: string
   clarifyingAnswers: readonly IntakeClarifyingAnswer[]
+  reasoning?: IntakeReasoningDetails | null
 }
 
 type SessionRecord = {

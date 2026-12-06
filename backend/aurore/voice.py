@@ -77,6 +77,20 @@ class ASRClient:
     def configured(self) -> bool:
         return bool(self.config.base_url)
 
+    def probe_health(self) -> tuple[bool, str]:
+        if not self.configured:
+            return False, "ASR_BASE_URL not configured (typing input active)"
+        if self.circuit_breaker.is_open():
+            return False, "ASR circuit breaker open after repeated errors"
+        try:
+            with httpx.Client(timeout=2.0, transport=self._transport) as client:
+                res = client.get(f"{self.config.base_url}/healthz")
+                if res.status_code < 400:
+                    return True, "Reachable (faster-whisper ready)"
+                return False, f"ASR responded HTTP {res.status_code}"
+        except httpx.HTTPError:
+            return False, "ASR worker unreachable"
+
     def transcribe(
         self,
         *,

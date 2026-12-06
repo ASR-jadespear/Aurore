@@ -50,11 +50,31 @@ export function RecommendationExplanation({
             <div className="rounded-lg bg-background p-3 text-sm leading-6">
               <p>
                 <strong>Rule:</strong> <code>{result.rule.id}</code> · <strong>Engine:</strong>{' '}
-                <code>{intakeTrace.llmModel ?? 'deterministic'}</code>
+                <code>{intakeTrace.llmModel ?? 'deterministic'}</code> · <strong>Urgency:</strong>{' '}
+                <code>{intakeTrace.urgencyFlag}</code>
                 {intakeTrace.fallbackUsed && <> · <em>Fallback ({intakeTrace.fallbackReason ?? 'active'})</em></>}
               </p>
               <p className="mt-1 text-muted-foreground">{intakeTrace.explanationEn}</p>
               <p className="mt-1 text-muted-foreground">{intakeTrace.explanationBn}</p>
+              {intakeTrace.reasoning && (
+                <div className="mt-3 space-y-2 border-t pt-2.5 text-xs">
+                  <p className="text-foreground">{intakeTrace.reasoning.clinicalSummaryEn}</p>
+                  <p className="text-muted-foreground">{intakeTrace.reasoning.urgencyRationaleEn}</p>
+                  {intakeTrace.reasoning.modifiers.negatedSymptoms.length > 0 && (
+                    <p className="text-primary">
+                      <strong>Verified negatives:</strong> denies {intakeTrace.reasoning.modifiers.negatedSymptoms.join(', ')}
+                    </p>
+                  )}
+                  {intakeTrace.reasoning.visitPrepQuestionsEn.length > 0 && (
+                    <div>
+                      <p className="font-semibold text-foreground">Suggested questions for your visit:</p>
+                      <ul className="mt-1 list-disc space-y-0.5 pl-4 text-muted-foreground">
+                        {intakeTrace.reasoning.visitPrepQuestionsEn.map((q) => <li key={q}>{q}</li>)}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </>
         ) : (

@@ -1,16 +1,22 @@
 import {
   AlertTriangle,
+  ArrowLeft,
+  CalendarDays,
+  Check,
   CheckCircle2,
+  Copy,
   Cpu,
   Languages,
   Mic,
+  RefreshCw,
   RotateCcw,
   ShieldAlert,
   Sparkles,
   Square,
+  Stethoscope,
   Upload,
 } from 'lucide-react'
-import { useRef } from 'react'
+import { useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 
 import { Feedback } from '@/components/shared/feedback'
@@ -19,8 +25,10 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
+import type { CompletedAssessment, IntakeReasoningDetails, IntakeUrgency } from '@/features/assessment/models'
 import { dataMode } from '@/features/demo/api-client'
 import { useDemoSession } from '@/features/demo/session-context'
+import { formatSlot } from '@/features/doctor-discovery/slot-format'
 import { MAX_RECORDING_SECONDS } from '@/features/symptom-intake/audio-recorder'
 import { useSymptomIntake } from '@/features/symptom-intake/use-symptom-intake'
 import { cn } from '@/lib/utils'
@@ -35,8 +43,8 @@ const SYNTHETIC_SAMPLES = [
     text: 'আমার হাতে ত্বকে খুব চুলকানি আর লাল র‍্যাশ বের হয়েছে ৩ দিন ধরে।',
   },
   {
-    label: 'Banglish · Fever',
-    text: 'amar 2 din dhore fever ar matha betha lagche',
+    label: 'Banglish · Negated chest',
+    text: 'buke betha nei kintu 2 din dhore fever ar matha betha lagche',
   },
   {
     label: 'Safety test · Red flag',
@@ -50,14 +58,164 @@ function formatSeconds(total: number) {
   return `${mins}:${secs.toString().padStart(2, '0')}`
 }
 
+function buildVisitBriefText(assessment: CompletedAssessment): string {
+  const trace = assessment.intakeTrace
+  if (!trace) return ''
+  const lines = [
+    `Project Aurore — Non-Diagnostic Care Navigation Brief`,
+    `Category: ${assessment.result.category.label} (${assessment.result.category.specialty || 'General'})`,
+    `Urgency: ${trace.urgencyFlag}`,
+    `Verified description (${trace.detectedLanguage ?? 'en'}): "${trace.userVerifiedTranscript}"`,
+    `Extracted signals: ${trace.extractedSymptoms.join(', ')}`,
+  ]
+  if (trace.reasoning?.modifiers.negatedSymptoms.length) {
+    lines.push(`Verified negatives: denies ${trace.reasoning.modifiers.negatedSymptoms.join(', ')}`)
+  }
+  if (trace.reasoning?.modifiers.duration) {
+    lines.push(`Duration: ${trace.reasoning.modifiers.duration}`)
+  }
+  if (trace.reasoning?.modifiers.progression) {
+    lines.push(`Course: ${trace.reasoning.modifiers.progression}`)
+  }
+  if (trace.clarifyingAnswers.length) {
+    lines.push('Clarifying Q&A:')
+    for (const ans of trace.clarifyingAnswers) {
+      lines.push(`- ${ans.questionLabel}: ${ans.answerLabel}`)
+    }
+  }
+  if (trace.reasoning?.visitPrepQuestionsEn.length) {
+    lines.push('Questions for clinician:')
+    for (const q of trace.reasoning.visitPrepQuestionsEn) {
+      lines.push(`- ${q}`)
+    }
+  }
+  lines.push('Note: Synthetic navigation summary only — not a medical diagnosis.')
+  return lines.join('\n')
+}
+
+function UrgencyPill({ urgency, isBn }: { urgency: IntakeUrgency; isBn: boolean }) {
+  if (urgency === 'urgent_escalation') {
+    return <Badge variant="destructive">{isBn ? 'জরুরি সতর্কতা' : 'Urgent emergency'}</Badge>
+  }
+  if (urgency === 'prompt') {
+    return (
+      <Badge variant="outline" className="border-amber-600/40 bg-amber-500/10 text-amber-800 dark:text-amber-300">
+        {isBn ? 'দ্রুত পরামর্শ (২৪–৪৮ ঘণ্টা)' : 'Prompt care (24–48h)'}
+      </Badge>
+    )
+  }
+  return <Badge variant="secondary">{isBn ? 'নিয়মিত ভিজিট' : 'Routine care'}</Badge>
+}
+
+function ClinicalReasoningCard({ reasoning, isBn }: { reasoning: IntakeReasoningDetails; isBn: boolean }) {
+  const maxScore = Math.max(1, ...reasoning.categoryScores.map((c) => c.score))
+  const prepList = isBn ? reasoning.visitPrepQuestionsBn : reasoning.visitPrepQuestionsEn
+  const watchList = isBn ? reasoning.watchOutSignsBn : reasoning.watchOutSignsEn
+
+  return (
+    <div className="space-y-4 rounded-2xl border bg-background/70 p-4">
+      <div className="space-y-1">
+        <p className="text-xs font-semibold tracking-wider text-primary uppercase">
+          {isBn ? 'মেডিকেল রিজনিং ও ক্লিনিক্যাল কনটেক্সট' : 'Clinical reasoning breakdown'}
+        </p>
+        <p className="text-sm leading-6 text-foreground">
+          {isBn ? reasoning.clinicalSummaryBn : reasoning.clinicalSummaryEn}
+        </p>
+        <p className="text-xs leading-5 text-muted-foreground">
+          {isBn ? reasoning.urgencyRationaleBn : reasoning.urgencyRationaleEn}
+        </p>
+      </div>
+
+      {(reasoning.modifiers.duration ||
+        reasoning.modifiers.progression ||
+        reasoning.modifiers.contextTags.length > 0 ||
+        reasoning.modifiers.negatedSymptoms.length > 0) && (
+        <div className="flex flex-wrap gap-1.5">
+          {reasoning.modifiers.duration && (
+            <Badge variant="outline" className="bg-card text-xs">
+              {isBn ? 'সময়কাল:' : 'Duration:'} {reasoning.modifiers.duration}
+            </Badge>
+          )}
+          {reasoning.modifiers.progression && (
+            <Badge variant="outline" className="bg-card text-xs">
+              {isBn ? 'ধরন:' : 'Course:'} {reasoning.modifiers.progression}
+            </Badge>
+          )}
+          {reasoning.modifiers.contextTags.map((tag) => (
+            <Badge key={tag} variant="secondary" className="text-xs">{tag}</Badge>
+          ))}
+          {reasoning.modifiers.negatedSymptoms.map((neg) => (
+            <Badge key={neg} variant="outline" className="border-primary/30 bg-card text-xs text-primary">
+              {isBn ? 'অনুপস্থিত:' : 'Denies:'} {neg}
+            </Badge>
+          ))}
+        </div>
+      )}
+
+      {reasoning.categoryScores.length > 0 && (
+        <div className="space-y-2 border-t pt-3">
+          <p className="text-xs font-semibold text-muted-foreground uppercase">
+            {isBn ? 'বিভাগভিত্তিক সামঞ্জস্য বিশ্লেষণ' : 'Category fit comparison'}
+          </p>
+          <div className="space-y-2">
+            {reasoning.categoryScores.map((item) => {
+              const pct = item.score > 0 ? Math.max(12, Math.round((item.score / maxScore) * 100)) : 6
+              return (
+                <div key={item.categoryId} className="space-y-1">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-foreground">{item.label}</span>
+                    <span className="text-muted-foreground">{item.score} pts</span>
+                  </div>
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                    <div className="h-full rounded-full bg-primary transition-all" style={{ width: `${pct}%` }} />
+                  </div>
+                  <p className="text-xs text-muted-foreground">{isBn ? item.rationaleBn : item.rationaleEn}</p>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )}
+
+      {(prepList.length > 0 || watchList.length > 0) && (
+        <div className="grid gap-3 border-t pt-3 sm:grid-cols-2">
+          {prepList.length > 0 && (
+            <div className="rounded-xl border bg-card p-3">
+              <p className="text-xs font-semibold text-foreground">
+                {isBn ? 'ডাক্তারকে জিজ্ঞাসা করার প্রশ্ন' : 'Questions to ask your doctor'}
+              </p>
+              <ul className="mt-2 list-disc space-y-1 pl-4 text-xs leading-5 text-muted-foreground">
+                {prepList.map((q) => <li key={q}>{q}</li>)}
+              </ul>
+            </div>
+          )}
+          {watchList.length > 0 && (
+            <div className="rounded-xl border border-destructive/20 bg-destructive/5 p-3">
+              <p className="text-xs font-semibold text-destructive">
+                {isBn ? 'জরুরি সতর্কতা (এসব দেখলে দ্রুত যান)' : 'Seek urgent care if you develop'}
+              </p>
+              <ul className="mt-2 list-disc space-y-1 pl-4 text-xs leading-5 text-muted-foreground">
+                {watchList.map((w) => <li key={w}>{w}</li>)}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
 export function SymptomIntakePanel() {
   const { addAssessment } = useDemoSession()
   const controller = useSymptomIntake(addAssessment)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const [copiedBrief, setCopiedBrief] = useState(false)
   const isBn = controller.language === 'bn'
 
   const {
     aiStatus,
+    probeResult,
+    probing,
     stage,
     transcript,
     transcription,
@@ -71,32 +229,58 @@ export function SymptomIntakePanel() {
     error,
     notice,
     clarifying,
+    clarifyingRound,
     selectedClarifying,
     completed,
+    topDoctors,
+    loadingDoctors,
   } = controller
 
   const busy = transcribing || analyzing
+  const activeStep = stage === 'completed' ? 3 : stage === 'clarify' ? 2 : 1
+
+  async function copyBrief() {
+    if (!completed) return
+    try {
+      await navigator.clipboard.writeText(buildVisitBriefText(completed))
+      setCopiedBrief(true)
+      window.setTimeout(() => setCopiedBrief(false), 2200)
+    } catch {
+      // Clipboard may be restricted in non-HTTPS contexts; ignore silently.
+    }
+  }
 
   return (
     <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1.65fr)_minmax(17rem,1fr)]">
       <Panel className="space-y-6 sm:p-7">
-        {/* Top bar: Language toggle + live adapter status */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-5">
+        {/* Top bar: Live adapter status, reachability probe, and EN/বাংলা toggle */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-4">
           <div className="flex flex-wrap items-center gap-2">
             <Badge variant={aiStatus.medgemmaConfigured && !aiStatus.medgemmaCircuitOpen ? 'default' : 'secondary'} className="h-7 gap-1.5 px-2.5">
               <Cpu className="size-3.5" aria-hidden="true" />
               {aiStatus.medgemmaConfigured && !aiStatus.medgemmaCircuitOpen
                 ? `MedGemma · ${aiStatus.medgemmaModel}`
-                : isBn
-                  ? 'নির্ধারিত ফলব্যাক চালু'
-                  : 'Deterministic fallback ready'}
+                : isBn ? 'নির্ধারিত ফলব্যাক চালু' : 'Deterministic reasoning ready'}
             </Badge>
             <Badge variant="outline" className="h-7 gap-1.5 px-2.5 text-muted-foreground">
               <Mic className="size-3.5" aria-hidden="true" />
               {aiStatus.asrConfigured && !aiStatus.asrCircuitOpen
                 ? isBn ? 'ভয়েস ASR প্রস্তুত' : 'Voice ASR ready'
-                : isBn ? 'ভয়েস সার্ভার অফলাইন (টাইপ করুন)' : 'Voice ASR offline (typing active)'}
+                : isBn ? 'ভয়েস অফলাইন (টাইপ সক্রিয়)' : 'Voice ASR offline (typing active)'}
             </Badge>
+            {dataMode !== 'mock' && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-7 gap-1 px-2 text-xs text-muted-foreground"
+                disabled={probing}
+                onClick={() => void controller.runProbe()}
+              >
+                <RefreshCw className={cn('size-3', probing && 'animate-spin')} aria-hidden="true" />
+                {probing ? 'Probing…' : 'Probe endpoints'}
+              </Button>
+            )}
           </div>
           <div role="group" aria-label="Display language" className="inline-flex rounded-xl border bg-background p-1">
             <button
@@ -124,6 +308,38 @@ export function SymptomIntakePanel() {
           </div>
         </div>
 
+        {probeResult && (
+          <div role="status" className="flex flex-wrap gap-3 rounded-xl border bg-background px-3.5 py-2 text-xs text-muted-foreground">
+            <span><strong>MedGemma:</strong> {probeResult.medgemmaDetail}</span>
+            <span>·</span>
+            <span><strong>ASR:</strong> {probeResult.asrDetail}</span>
+          </div>
+        )}
+
+        {/* 3-Step Visual Progress Bar */}
+        <ol aria-label="Intake steps" className="grid grid-cols-3 gap-2 text-xs">
+          {[
+            { num: 1, labelEn: '1. Symptom & voice', labelBn: '১. লক্ষণ ও ভয়েস' },
+            { num: 2, labelEn: '2. Clarify context', labelBn: '২. প্রাসঙ্গিক প্রশ্ন' },
+            { num: 3, labelEn: '3. Reasoning & match', labelBn: '৩. বিশ্লেষণ ও ডাক্তার' },
+          ].map((step) => {
+            const done = activeStep > step.num
+            const current = activeStep === step.num
+            return (
+              <li
+                key={step.num}
+                className={cn(
+                  'rounded-lg border px-2.5 py-1.5 font-medium transition-colors',
+                  current ? 'border-primary bg-secondary text-secondary-foreground'
+                    : done ? 'border-primary/30 bg-background text-primary' : 'bg-background text-muted-foreground',
+                )}
+              >
+                {isBn ? step.labelBn : step.labelEn}
+              </li>
+            )
+          })}
+        </ol>
+
         {/* STAGE 1: Voice capture + Verify & Edit Transcript */}
         {(stage === 'compose' || stage === 'verify-transcript') && (
           <div className="demo-step space-y-5">
@@ -135,8 +351,8 @@ export function SymptomIntakePanel() {
               </h2>
               <p className="mt-1.5 text-sm leading-6 text-muted-foreground">
                 {isBn
-                  ? 'ইংরেজি, বাংলা বা বাংলিশে কাল্পনিক লক্ষণ বলুন বা লিখুন। এটি শুধুমাত্র কেয়ার ন্যাভিগেশন, কোনো চিকিৎসা নির্ণয় নয়।'
-                  : 'Use English, বাংলা, or Banglish with fictional demo symptoms. Non-diagnostic care navigation only.'}
+                  ? 'ইংরেজি, বাংলা বা বাংলিশে কাল্পনিক লক্ষণ বলুন বা লিখুন। কোনো লক্ষণ না থাকলে তাও উল্লেখ করতে পারেন (যেমন: "বুকে ব্যথা নেই")।'
+                  : 'Use English, বাংলা, or Banglish with fictional demo symptoms. Negative details (e.g. "no chest pain") are recognized safely.'}
               </p>
             </div>
 
@@ -253,7 +469,7 @@ export function SymptomIntakePanel() {
                 onChange={(event) => controller.updateTranscript(event.currentTarget.value)}
                 placeholder={isBn
                   ? 'যেমন: আমার ৩ দিন ধরে চোখে ঝাপসা লাগছে এবং স্ক্রিনে তাকালে অস্বস্তি হচ্ছে…'
-                  : 'Example: My eyes feel dry and blurry after using screens, or amar 2 din dhore fever…'}
+                  : 'Example: My eyes feel dry and blurry after using screens, or buke betha nei kintu 2 din dhore fever…'}
                 className="min-h-28 resize-y bg-card text-base leading-6"
               />
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
@@ -278,7 +494,7 @@ export function SymptomIntakePanel() {
             {error && <Feedback tone="error">{error}</Feedback>}
             {analyzing && (
               <Feedback>
-                {isBn ? 'সুরক্ষা যাচাই ও কেয়ার ক্যাটাগরি নির্ণয় চলছে…' : 'Running red-flag safety gate and mapping grounded care category…'}
+                {isBn ? 'সুরক্ষা যাচাই ও কেয়ার ক্যাটাগরি নির্ণয় চলছে…' : 'Running red-flag safety gate and clinical navigation reasoning…'}
               </Feedback>
             )}
 
@@ -307,26 +523,41 @@ export function SymptomIntakePanel() {
           </div>
         )}
 
-        {/* STAGE 2: 0-3 Mobile-Friendly Clarifying Taps */}
+        {/* STAGE 2: Adaptive Multi-Round Clarifying Taps */}
         {stage === 'clarify' && clarifying && (
           <div className="demo-step space-y-6">
             <div>
-              <p className="text-xs font-semibold tracking-wider text-primary uppercase">
-                {isBn ? 'দ্রুত অতিরিক্ত প্রশ্ন' : 'Quick clarifying taps'}
-              </p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-semibold tracking-wider text-primary uppercase">
+                  {isBn ? `ধাপ ${clarifyingRound} · দ্রুত অতিরিক্ত প্রশ্ন` : `Round ${clarifyingRound} · Adaptive follow-up`}
+                </p>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <UrgencyPill urgency={clarifying.urgencyFlag} isBn={isBn} />
+                  {clarifying.preliminaryCategory && (
+                    <Badge variant="outline" className="text-xs">
+                      {isBn ? 'প্রাথমিক:' : 'Leaning:'} {clarifying.preliminaryCategory.label}
+                    </Badge>
+                  )}
+                </div>
+              </div>
               <h2 className="mt-1 text-xl font-semibold tracking-tight sm:text-2xl">
-                {isBn ? 'আরেকটু তথ্য দিন (১–২টি ট্যাপ)' : 'Help narrow your care category'}
+                {isBn ? 'আরেকটু তথ্য দিন' : 'Refine your symptom context'}
               </h2>
               <p className="mt-1 text-sm text-muted-foreground">
                 {isBn ? clarifying.explanationBn : clarifying.explanationEn}
               </p>
             </div>
 
-            {clarifying.extractedSymptoms.length > 0 && (
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs font-semibold text-muted-foreground">{isBn ? 'শনাক্তকৃত লক্ষণ:' : 'Extracted signals:'}</span>
+            {(clarifying.extractedSymptoms.length > 0 || (clarifying.reasoning?.modifiers.negatedSymptoms.length ?? 0) > 0) && (
+              <div className="flex flex-wrap items-center gap-2 rounded-xl border bg-background/70 p-3">
+                <span className="text-xs font-semibold text-muted-foreground">{isBn ? 'শনাক্তকৃত তথ্য:' : 'Signals:'}</span>
                 {clarifying.extractedSymptoms.map((symptom) => (
                   <Badge key={symptom} variant="secondary" className="h-7 px-2.5">{symptom}</Badge>
+                ))}
+                {clarifying.reasoning?.modifiers.negatedSymptoms.map((neg) => (
+                  <Badge key={neg} variant="outline" className="h-7 border-primary/30 bg-card px-2.5 text-primary">
+                    {isBn ? 'অনুপস্থিত:' : 'Denies:'} {neg}
+                  </Badge>
                 ))}
               </div>
             )}
@@ -365,24 +596,29 @@ export function SymptomIntakePanel() {
             </div>
 
             {error && <Feedback tone="error">{error}</Feedback>}
-            {analyzing && <Feedback>{isBn ? 'চূড়ান্ত ফলাফল সংরক্ষণ হচ্ছে…' : 'Finalizing grounded care category…'}</Feedback>}
+            {analyzing && <Feedback>{isBn ? 'ফলাফল যাচাই ও সংরক্ষণ হচ্ছে…' : 'Updating clinical navigation reasoning…'}</Feedback>}
 
             <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-5">
-              <Button type="button" variant="outline" className="h-11 px-4" disabled={analyzing} onClick={() => void controller.submitClarifying(true)}>
-                {isBn ? 'এড়িয়ে যান' : 'Skip & see category'}
-              </Button>
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" variant="outline" className="h-11 gap-1.5 px-3.5" disabled={analyzing} onClick={controller.editTranscript}>
+                  <ArrowLeft className="size-4" aria-hidden="true" /> {isBn ? 'সম্পাদনা' : 'Edit text'}
+                </Button>
+                <Button type="button" variant="outline" className="h-11 px-4" disabled={analyzing} onClick={() => void controller.submitClarifying(true)}>
+                  {isBn ? 'এড়িয়ে যান' : 'Skip & finish'}
+                </Button>
+              </div>
               <Button type="button" className="h-12 px-6" disabled={analyzing} onClick={() => void controller.submitClarifying(false)}>
-                {analyzing ? (isBn ? 'অপেক্ষা করুন…' : 'Finalizing…') : (isBn ? 'কেয়ার ক্যাটাগরি দেখুন' : 'Continue to care category')}
+                {analyzing ? (isBn ? 'অপেক্ষা করুন…' : 'Analyzing…') : (isBn ? 'পরবর্তী ধাপ' : 'Continue')}
               </Button>
             </div>
           </div>
         )}
 
-        {/* STAGE 3: Grounded Non-Diagnostic Result or Urgent Safety Escalation */}
+        {/* STAGE 3: Grounded Non-Diagnostic Result, Reasoning Breakdown & Doctor Matches */}
         {stage === 'completed' && completed && (
           <div className="demo-step space-y-5">
             {completed.intakeTrace?.redFlagsTriggered ? (
-              <div role="alert" className="rounded-2xl border-2 border-destructive/40 bg-destructive/5 p-5">
+              <div role="alert" className="space-y-4 rounded-2xl border-2 border-destructive/40 bg-destructive/5 p-5">
                 <div className="flex items-start gap-3">
                   <ShieldAlert className="mt-0.5 size-6 shrink-0 text-destructive" aria-hidden="true" />
                   <div className="space-y-2">
@@ -407,6 +643,12 @@ export function SymptomIntakePanel() {
                     )}
                   </div>
                 </div>
+                <div className="flex flex-wrap gap-2 border-t border-destructive/20 pt-3">
+                  <Button type="button" variant="outline" size="sm" className="h-10 gap-1.5 bg-card" onClick={() => void copyBrief()}>
+                    {copiedBrief ? <Check className="size-4 text-primary" aria-hidden="true" /> : <Copy className="size-4" aria-hidden="true" />}
+                    {copiedBrief ? (isBn ? 'কপি হয়েছে' : 'Copied handoff summary') : (isBn ? 'ইমার্জেন্সি নোট কপি করুন' : 'Copy emergency handoff note')}
+                  </Button>
+                </div>
               </div>
             ) : (
               <>
@@ -428,11 +670,14 @@ export function SymptomIntakePanel() {
                       {isBn ? 'মক কনসালটেশন ক্যাটাগরি' : 'Mock consultation category'}
                     </p>
                     <div className="flex flex-wrap gap-1.5">
+                      {completed.intakeTrace && (
+                        <UrgencyPill urgency={completed.intakeTrace.urgencyFlag} isBn={isBn} />
+                      )}
                       {completed.intakeTrace?.inputChannel === 'voice_verified' && (
                         <Badge variant="outline" className="bg-card">Voice verified</Badge>
                       )}
                       <Badge variant="outline" className="bg-card">
-                        {completed.intakeMode === 'medgemma_assisted' ? 'MedGemma assisted' : 'Deterministic fallback'}
+                        {completed.intakeMode === 'medgemma_assisted' ? 'MedGemma assisted' : 'Deterministic engine'}
                       </Badge>
                     </div>
                   </div>
@@ -464,13 +709,64 @@ export function SymptomIntakePanel() {
                     ))}
                   </div>
                 )}
+
+                {completed.intakeTrace?.reasoning && (
+                  <ClinicalReasoningCard reasoning={completed.intakeTrace.reasoning} isBn={isBn} />
+                )}
+
+                {/* Inline Database-Grounded Top Matching Doctors Preview */}
+                <div className="space-y-3 rounded-2xl border bg-background/60 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Stethoscope className="size-4 text-primary" aria-hidden="true" />
+                      <h3 className="text-sm font-semibold">
+                        {isBn ? 'ডাটাবেস-ভিত্তিক সম্ভাব্য ডাক্তার' : 'Top matching synthetic doctors'}
+                      </h3>
+                    </div>
+                    <Link to="/recommendations" className="text-xs font-semibold text-primary hover:underline">
+                      {isBn ? 'সব ডাক্তার ও ফিল্টার দেখুন →' : 'Filter & book all slots →'}
+                    </Link>
+                  </div>
+                  {loadingDoctors && <p className="text-xs text-muted-foreground">Loading verified schedule matches…</p>}
+                  {!loadingDoctors && topDoctors.length === 0 && (
+                    <p className="text-xs text-muted-foreground">Open doctor recommendations to browse all available clinics.</p>
+                  )}
+                  {!loadingDoctors && topDoctors.length > 0 && (
+                    <div className="grid gap-2.5 sm:grid-cols-3">
+                      {topDoctors.map((match) => (
+                        <div key={match.doctor.id} className="flex flex-col justify-between rounded-xl border bg-card p-3">
+                          <div>
+                            <p className="text-sm font-semibold text-foreground">{match.doctor.name}</p>
+                            <p className="text-xs text-muted-foreground">{match.specialties[0]?.name ?? 'Specialist'} · {match.facility.district}</p>
+                          </div>
+                          {match.slots[0] && (
+                            <p className="mt-2 flex items-center gap-1.5 text-xs font-medium text-primary">
+                              <CalendarDays className="size-3.5 shrink-0" aria-hidden="true" />
+                              {formatSlot(match.slots[0].startsAt)}
+                            </p>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </>
             )}
 
             <div className="flex flex-wrap gap-3 border-t pt-5">
-              <Button asChild className="h-12 px-5">
-                <Link to="/recommendations">{isBn ? 'ডাক্তার দেখুন ও বুক করুন' : 'Find matching doctors & book'}</Link>
+              <Button asChild className="h-12 px-5" variant={completed.intakeTrace?.redFlagsTriggered ? 'outline' : 'default'}>
+                <Link to="/recommendations">
+                  {completed.intakeTrace?.redFlagsTriggered
+                    ? (isBn ? 'তবুও রুটিন ডাক্তার দেখুন' : 'Browse routine clinics anyway')
+                    : (isBn ? 'ডাক্তার দেখুন ও বুক করুন' : 'Book matching doctor')}
+                </Link>
               </Button>
+              {!completed.intakeTrace?.redFlagsTriggered && (
+                <Button type="button" variant="outline" className="h-12 gap-1.5 px-4" onClick={() => void copyBrief()}>
+                  {copiedBrief ? <Check className="size-4 text-primary" aria-hidden="true" /> : <Copy className="size-4" aria-hidden="true" />}
+                  {copiedBrief ? (isBn ? 'কপি হয়েছে' : 'Copied brief') : (isBn ? 'ভিজিট নোট কপি' : 'Copy visit brief')}
+                </Button>
+              )}
               <Button asChild variant="outline" className="h-12 px-4">
                 <Link to="/history">{isBn ? 'ইতিহাস দেখুন' : 'View history'}</Link>
               </Button>
@@ -489,16 +785,16 @@ export function SymptomIntakePanel() {
         </h3>
         <ol className="space-y-3 text-sm leading-6 text-muted-foreground">
           <li className="rounded-xl bg-background p-3">
-            <p className="font-semibold text-foreground">1. {isBn ? 'যাচাইকৃত ট্রান্সক্রিপ্ট' : 'Verified transcript first'}</p>
-            <p className="mt-0.5">{isBn ? 'ভয়েস রেকর্ডিং আগে টেক্সটে রূপান্তরিত হয় যাতে আপনি বিশ্লেষণের আগে ভুল সংশোধন করতে পারেন।' : 'Voice clips transcribe first so you can review and fix typos before analysis.'}</p>
+            <p className="font-semibold text-foreground">1. {isBn ? 'যাচাইকৃত ট্রান্সক্রিপ্ট ও নেগেশন' : 'Verified transcript & negations'}</p>
+            <p className="mt-0.5">{isBn ? 'ভয়েস রেকর্ডিং আগে টেক্সটে রূপান্তর হয় এবং "ব্যথা নেই" ধরনের অনুপস্থিত লক্ষণ আলাদা করে বিবেচনা করা হয়।' : 'Voice clips transcribe for editing first, and negated symptoms ("no chest pain") never false-escalate.'}</p>
           </li>
           <li className="rounded-xl bg-background p-3">
             <p className="font-semibold text-foreground">2. {isBn ? 'রেড-ফ্ল্যাগ প্রি-স্ক্রিন' : 'Deterministic red-flag gate'}</p>
             <p className="mt-0.5">{isBn ? 'বুকে ব্যথা বা শ্বাসকষ্টের মতো জরুরি লক্ষণ সাথে সাথে জরুরি নির্দেশনায় পাঠানো হয়।' : 'Urgent warning signs immediately escalate without waiting on AI.'}</p>
           </li>
           <li className="rounded-xl bg-background p-3">
-            <p className="font-semibold text-foreground">3. {isBn ? 'ডাটাবেস-গ্রাউন্ডেড ডাক্তার' : 'Database-grounded doctors only'}</p>
-            <p className="mt-0.5">{isBn ? 'AI কখনো কাল্পনিক ডাক্তারের নাম তৈরি করে না; শুধু PostgreSQL ক্যাটাগরি ও ডাক্তার তালিকা ব্যবহার হয়।' : 'AI never invents doctor names. Every category and slot comes strictly from PostgreSQL.'}</p>
+            <p className="font-semibold text-foreground">3. {isBn ? 'স্বচ্ছ রিজনিং ও ডাটাবেস ডাক্তার' : 'Transparent reasoning & DB doctors'}</p>
+            <p className="mt-0.5">{isBn ? 'প্রতিটি ফলাফলে বিভাগ তুলনা, প্রশ্ন প্রস্তুতি ও কেবল PostgreSQL-এর যাচাইকৃত ডাক্তার তালিকা দেখানো হয়।' : 'Every result includes category-fit rationale, visit-prep questions, and PostgreSQL-only doctors.'}</p>
           </li>
         </ol>
       </Panel>

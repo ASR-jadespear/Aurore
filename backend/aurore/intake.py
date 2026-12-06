@@ -9,11 +9,14 @@ from sqlalchemy.orm import Session
 from . import assessments, models as m, schemas as s
 from .inference import InferenceClient, InferenceUnavailableError, PROMPT_VERSION
 from .safety import (
+    WATCH_OUT_SIGNS,
     GroundedNavigation,
     combine_intake_text,
     detect_language,
     detect_red_flags,
     deterministic_symptom_analyze,
+    extract_modifiers,
+    split_affirmative_and_negated,
 )
 
 
@@ -82,8 +85,12 @@ def analyze_symptoms(
 
     # Step A: Deterministic Red-Flag Pre-Screen ALWAYS runs before any LLM call.
     combined_text = combine_intake_text(body.transcript, body.clarifying_answers)
+    _, negated = split_affirmative_and_negated(combined_text)
+    modifiers = extract_modifiers(combined_text, body.clarifying_answers, negated)
     pre_red_flags = detect_red_flags(combined_text, db=db)
+
     if pre_red_flags.triggered:
+        watch_en, watch_bn = WATCH_OUT_SIGNS["general"]
         navigation = GroundedNavigation(
             detected_language=body.detected_language or detect_language(body.transcript),
             extracted_symptoms=pre_red_flags.labels_en,
@@ -98,6 +105,19 @@ def analyze_symptoms(
             fallback_used=False,
             fallback_reason=None,
             llm_model="deterministic-safety-gate",
+            reasoning=s.IntakeReasoningDetails(
+                clinical_summary_en=f"Immediate safety gate triggered on warning signs: {', '.join(pre_red_flags.labels_en)}.",
+                clinical_summary_bn=f"জরুরি সতর্কতা লক্ষণ শনাক্ত হয়েছে: {', '.join(pre_red_flags.labels_en)}।",
+                urgency_rationale_en="Urgent warning criteria matched; immediate in-person emergency evaluation required.",
+                urgency_rationale_bn="জরুরি সতর্কতার শর্ত মিলেছে; অবিলম্বে সরাসরি জরুরি চিকিৎসা প্রয়োজন।",
+                category_scores=[],
+                modifiers=modifiers,
+                visit_prep_questions_en=["Share onset time and warning symptoms immediately upon arrival at emergency care."],
+                visit_prep_questions_bn=["জরুরি বিভাগে পৌঁছে লক্ষণ শুরুর সময় ও সতর্কতার বিবরণ জানান।"],
+                watch_out_signs_en=watch_en,
+                watch_out_signs_bn=watch_bn,
+                clarifying_round=1,
+            ),
         )
         intake_mode = "safety_escalation"
     else:
@@ -108,6 +128,7 @@ def analyze_symptoms(
                 clarifying_answers=body.clarifying_answers,
                 allowed_categories=allowed_labels,
                 finalize=body.finalize,
+                db=db,
             )
             intake_mode = "safety_escalation" if navigation.red_flags_triggered else "medgemma_assisted"
         except InferenceUnavailableError as exc:
@@ -142,6 +163,7 @@ def analyze_symptoms(
             llm_model=navigation.llm_model,
             fallback_used=navigation.fallback_used,
             fallback_reason=navigation.fallback_reason,
+            reasoning=navigation.reasoning,
         )
 
     # Step C: Finalize and persist completed AssessmentSession + AiIntakeTrace atomically.
@@ -165,6 +187,8 @@ def analyze_symptoms(
     db.add(session_row)
     db.flush()
 
+    reasoning_payload = navigation.reasoning.model_dump(by_alias=False) if navigation.reasoning else {}
+
     trace_row = m.AiIntakeTrace(
         id=trace_id,
         session_id=session_id,
@@ -186,6 +210,7 @@ def analyze_symptoms(
         fallback_reason=navigation.fallback_reason,
         explanation_en=navigation.explanation_en,
         explanation_bn=navigation.explanation_bn,
+        reasoning_json=reasoning_payload,
         latency_ms=elapsed_ms,
         created_at=timestamp,
     )

@@ -187,6 +187,7 @@ class AiIntakeTrace(Base):
     fallback_reason: Mapped[str | None] = mapped_column(String(120))
     explanation_en: Mapped[str] = mapped_column(Text)
     explanation_bn: Mapped[str] = mapped_column(Text)
+    reasoning_json: Mapped[dict] = mapped_column(JSONB, default=dict, server_default=text("'{}'::jsonb"))
     latency_ms: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 

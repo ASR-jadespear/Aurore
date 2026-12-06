@@ -445,3 +445,100 @@ def test_pg_trgm_symptom_lexicon_and_edge_proxy_opt_in(engine, monkeypatch):
     ) as edge_client:
         assert edge_client.get("/api/ai/status").status_code == 200
 
+
+def test_adaptive_multi_round_reasoning_and_probe_endpoint(engine):
+    def medgemma_ok(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/models"):
+            return httpx.Response(200, json={"data": [{"id": "medgemma2"}]})
+        return httpx.Response(503)
+
+    inference_probe = InferenceClient(
+        InferenceConfig(base_url="http://medgemma.local/v1", model="medgemma2"),
+        transport=httpx.MockTransport(medgemma_ok),
+    )
+    with _make_client(engine, inference_client=inference_probe) as client:
+        probe = client.get("/api/ai/probe")
+        assert probe.status_code == 200
+        probe_body = probe.json()
+        assert probe_body["medgemmaReachable"] is True
+        assert probe_body["asrReachable"] is False
+
+    # Adaptive deterministic flow: Round 1 (duration/severity) -> Round 2 (eye-warning-check) -> prompt escalation + persisted reasoning.
+    with _make_client(engine) as client:
+        r1 = client.post(
+            "/api/intake/analyze",
+            json={
+                "patientId": "demo-alex",
+                "transcript": "My eye feels red and uncomfortable",
+                "inputChannel": "text",
+                "finalize": False,
+            },
+        ).json()
+        assert r1["status"] == "needs-clarification"
+        assert r1["preliminaryCategory"]["id"] == "eye"
+        assert r1["reasoning"]["clarifyingRound"] == 1
+
+        r1_answers = [
+            {
+                "questionId": q["id"],
+                "questionLabel": q["promptEn"],
+                "answerValue": q["options"][0]["value"],
+                "answerLabel": q["options"][0]["labelEn"],
+            }
+            for q in r1["clarifyingQuestions"]
+        ]
+
+        r2 = client.post(
+            "/api/intake/analyze",
+            json={
+                "patientId": "demo-alex",
+                "transcript": "My eye feels red and uncomfortable",
+                "inputChannel": "text",
+                "clarifyingAnswers": r1_answers,
+                "finalize": False,
+            },
+        ).json()
+        # Should ask targeted eye domain discriminator in round 2 if fewer than 2 answers covered domain check.
+        if r2["status"] == "needs-clarification":
+            assert r2["clarifyingQuestions"][0]["id"] == "eye-warning-check"
+            combined_answers = r1_answers + [
+                {
+                    "questionId": "eye-warning-check",
+                    "questionLabel": r2["clarifyingQuestions"][0]["promptEn"],
+                    "answerValue": "contact-lens-pain",
+                    "answerLabel": "Contact lens pain or strong light sensitivity",
+                }
+            ]
+        else:
+            combined_answers = r1_answers + [
+                {
+                    "questionId": "eye-warning-check",
+                    "questionLabel": "Contact lens check",
+                    "answerValue": "contact-lens-pain",
+                    "answerLabel": "Contact lens pain or strong light sensitivity",
+                }
+            ]
+
+        final = client.post(
+            "/api/intake/analyze",
+            json={
+                "patientId": "demo-alex",
+                "transcript": "My eye feels red and uncomfortable",
+                "inputChannel": "text",
+                "clarifyingAnswers": combined_answers,
+                "finalize": True,
+            },
+        ).json()
+        assert final["status"] == "completed"
+        trace = final["assessment"]["intakeTrace"]
+        assert trace["urgencyFlag"] == "prompt"
+        assert trace["reasoning"]["categoryScores"][0]["categoryId"] == "eye"
+        assert "Contact lens use" in trace["reasoning"]["modifiers"]["contextTags"]
+        assert len(trace["reasoning"]["visitPrepQuestionsEn"]) >= 2
+
+        with Session(engine) as db:
+            row = db.scalar(select(m.AiIntakeTrace).where(m.AiIntakeTrace.session_id == UUID(final["assessment"]["id"])))
+            assert row is not None
+            assert row.reasoning_json.get("urgency_rationale_en")
+
+
