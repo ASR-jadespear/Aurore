@@ -18,32 +18,31 @@ This roadmap sequences the evolution from `Aurore v0.1` (current repository) to 
 
 ### Phase 0 — Governance & Baseline Hardening (Week 1)
 - [ ] Present Change Request CR-001 (see Section 5 below) to Software Development and RDBMS instructors for formal sign-off per PDF §1.1 & §12.1.
-- [ ] Add multi-stage `Dockerfile` for `api` and `edge` (Nginx/Caddy + React static build) plus Docker Compose profiles (`core`, `storage`, `ai-cpu`, `ai-gpu`).
+- [x] Add multi-stage `Dockerfile` for `api` (`backend/Dockerfile`) and `edge` (`frontend/Dockerfile` with Caddy + React static build) plus Docker Compose profiles (`full`, `asr-cpu`, `asr-gpu`).
 - [ ] Set up structured CI pipeline (`pytest` against ephemeral PostgreSQL, `npm test`, `npm run lint`, `npm run typecheck`, `npm run build`, Docker image build check).
 
 ### Phase 1 — Core RDBMS 32-Table Schema, Auth, RLS & Mobile PWA (`v0.2`)
-- [ ] **Migrations (`0002`–`0004`):** Implement `user_account`, `patient_profile`, `doctor_profile`, `availability_slot` (exclusion constraint), `appointment` (partial unique confirmed index), full bilingual knowledge tables, `consultation`, `medical_document`, `prescription`, `prescription_item`, `medication_schedule`, `dose_event`, `health_observation`, `follow_up`, `record_access_grant`, and append-only `audit_event`.
+- [ ] **Migrations (Auth/RLS/Full 32-Table Baseline):** Implement `user_account`, `patient_profile`, `doctor_profile`, `availability_slot` (exclusion constraint), full bilingual knowledge tables, `consultation`, `medical_document`, `prescription`, `prescription_item`, `medication_schedule`, `dose_event`, `health_observation`, `follow_up`, `record_access_grant`, and append-only `audit_event`. *(Note: `appointments` partial unique confirmed index and `pg_trgm` `symptom_lexicon` are already live in `0002`–`0003`.)*
 - [ ] **PL/pgSQL Routines & Triggers:** Implement `FN-01`..`FN-03`, `PR-01`..`PR-03`, `TR-01`..`TR-04` (including `REFERENCING NEW TABLE` multi-row statement trigger), 6 reporting views (`V01`..`V06`), and 4 DB roles with RLS (`DB-17`).
-- [ ] **Auth & Role Dashboards (`SW-01`, `SW-10`):** Argon2id login + JWT session + English/বাংলা i18n toggle + `vite-plugin-pwa` manifest, offline shell, and mobile sticky bottom navigation (`320px–430px` tested).
+- [ ] **Auth & Role Dashboards (`SW-01`, `SW-10`):** Argon2id login + JWT session + role dashboards. *(PWA `manifest.webmanifest` + `sw.js` offline shell and EN/বাংলা intake toggle are already active.)*
 
 ### Phase 2 — Feature 1: Voice + MedGemma Symptom Recognition & Doctor Navigation (`v0.3`)
-- [ ] **Inference Adapter:** Implement `InferenceClient` (OpenAI-compatible JSON schema client supporting Ollama, vLLM, or managed endpoint) + circuit breaker + deterministic fallback to `v0.1` rule graph.
-- [ ] **Safety Gate:** Implement deterministic red-flag pre-screen + post-MedGemma `care_category` validator (`ai_intake_trace` audit logging).
-- [ ] **Mobile Voice Input (`SW-11`):**
-  - Browser `MediaRecorder` runtime MIME detection (`audio/webm;codecs=opus` vs `audio/mp4`) + lazy-loaded Silero VAD (`@ricky0123/vad-web`).
-  - Worker endpoint: FFmpeg `16kHz` WAV normalization → `faster-whisper large-v3-turbo` (INT8) for EN/BN/Banglish (and optional `MedASR` for clinical dictation).
+- [x] **Inference Adapter:** Implement `InferenceClient` (OpenAI-compatible JSON schema client supporting Ollama, `llama-server`, vLLM, or Modal) + 3-failure / 60s circuit breaker + deterministic fallback.
+- [x] **Safety Gate:** Implement deterministic EN/BN/Banglish + PostgreSQL `pg_trgm` `symptom_lexicon` red-flag pre-screen + post-MedGemma `care_category` validator (`ai_intake_traces` audit logging).
+- [x] **Mobile Voice Input (`SW-11`):**
+  - Browser `MediaRecorder` runtime MIME detection (`audio/webm;codecs=opus` vs `audio/mp4`) + Web Audio level meter.
+  - Standalone PC 2 worker (`worker/asr`): FFmpeg `16kHz` WAV normalization → `faster-whisper large-v3-turbo` (INT8) for EN/BN/Banglish.
   - Mobile "Verify & Edit Transcript" card before sending to MedGemma.
-- [ ] **End-to-End Flow:** Speak/type symptoms → 0–3 clarifying taps → transparent non-diagnostic care category + explanation (EN/BN) → verified doctor search (`fn_doctor_match_score`) → atomic slot booking (`pr_reserve_appointment`).
+- [x] **End-to-End Flow:** Speak/type symptoms → 0–3 clarifying taps → transparent non-diagnostic care category + explanation (EN/BN) → single-query batched doctor search → atomic slot booking (`appointments` `FOR UPDATE` + partial unique index).
 
 ### Phase 3 — Feature 2: Hybrid OCR, Classification & Personal Health App (`v0.4`)
 - [ ] **Object Storage & Mobile Camera Pipeline:**
-  - Add MinIO (`compose.yaml` `core`/`storage`) + presigned upload/download API (`SHA-256` dedup, 10 MB upload cap).
+  - Add MinIO (`compose.yaml` `storage`) + presigned upload/download API (`SHA-256` dedup, 10 MB upload cap).
   - Mobile camera capture UI with guide frame, EXIF auto-orient, blur/resolution warning, and client-side WebP/JPEG compression (`<= 400 KB`).
-- [ ] **Async Queue & SSE Progress:** Implement `background_job` (`SKIP LOCKED` worker initially, swappable to Redis + ARQ) + `/api/jobs/{id}/events` SSE stream.
-- [ ] **3-Tier Adaptive OCR Pipeline:**
+- [ ] **Async Queue & SSE Progress:** Standardize on PostgreSQL `background_job` (`FOR UPDATE SKIP LOCKED` + `LISTEN/NOTIFY`, avoiding Redis overhead) + `/api/jobs/{id}/events` SSE stream.
+- [ ] **Lean Adaptive OCR Pipeline:**
   - Tier A: `PyMuPDF` + `pdfplumber` for digital diagnostic PDFs.
-  - Tier B: `PaddleOCR (PP-OCR + PP-Structure)` for printed lab report grids + MedGemma text structuring.
-  - Tier C: `MedGemma` multimodal VLM (`2 E4B` / `1.5 4B` / `26B-MoE`) for handwritten/mixed Bangla-English prescriptions.
+  - Tier B/C: `MedGemma` multimodal VLM (`2 E4B` / `1.5 4B` / `26B-MoE`) for scanned lab tables & handwritten/mixed Bangla-English prescriptions (with optional `PaddleOCR` table pre-pass).
   - Normalize extracted drugs & lab tests against `reference_catalog_term` (`pg_trgm` fuzzy match).
 - [ ] **Confirmation Gate & Health App Modules:**
   - Side-by-side mobile verification screen (`pending_confirmation` → editable fields with low-confidence highlights).

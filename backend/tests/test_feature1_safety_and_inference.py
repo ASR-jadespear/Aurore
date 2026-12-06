@@ -1,0 +1,243 @@
+import json
+
+from fastapi import HTTPException
+import httpx
+import pytest
+
+from aurore import schemas as s
+from aurore.inference import CircuitBreaker, InferenceClient, InferenceConfig, InferenceUnavailableError
+from aurore.safety import (
+    detect_language,
+    detect_red_flags,
+    deterministic_symptom_analyze,
+    validate_and_ground_navigation,
+)
+from aurore.voice import ASRClient, ASRConfig
+
+ALLOWED_CATEGORIES = {
+    "eye": "Eye care",
+    "skin": "Skin care",
+    "general": "General consultation",
+}
+
+
+@pytest.mark.parametrize(
+    ("text", "expected_flag"),
+    [
+        ("I have severe chest pain and tightness since morning", "chest_pain_or_pressure"),
+        ("আমার বুকে প্রচণ্ড ব্যথা হচ্ছে", "chest_pain_or_pressure"),
+        ("amar buke betha ar chap lagche", "chest_pain_or_pressure"),
+        ("Cannot breathe properly, shortness of breath", "breathing_distress"),
+        ("আমার খুব শ্বাসকষ্ট হচ্ছে", "breathing_distress"),
+        ("amar shashkosto hochhe", "breathing_distress"),
+        ("Sudden vision loss in my left eye", "sudden_vision_loss_or_eye_trauma"),
+        ("হঠাৎ চোখে দেখা বন্ধ হয়ে গেছে", "sudden_vision_loss_or_eye_trauma"),
+        ("He fainted and had a seizure", "neuro_or_consciousness_warning"),
+        ("রক্ত বমি হচ্ছে", "severe_bleeding_or_trauma"),
+    ],
+)
+def test_bilingual_red_flag_pre_screen(text, expected_flag):
+    result = detect_red_flags(text)
+    assert result.triggered is True
+    assert expected_flag in result.flags
+    assert "999" in result.explanation_en
+    assert "৯৯৯" in result.explanation_bn
+    assert "cannot provide medical diagnosis" in result.explanation_en.lower()
+
+
+def test_language_detection_handles_en_bn_and_banglish():
+    assert detect_language("My eyes feel dry after using screens") == "en"
+    assert detect_language("আমার ৩ দিন ধরে চোখে ব্যথা") == "bn"
+    assert detect_language("amar 3 din dhore fever ar matha betha") == "mixed"
+    assert detect_language("আমার fever এবং মাথা ব্যথা") == "mixed"
+
+
+def test_deterministic_fallback_maps_bilingual_categories_and_clarifies():
+    eye = deterministic_symptom_analyze(
+        "amar chokhe jhapsa lagche ar choshma lagbe",
+        [],
+        ALLOWED_CATEGORIES,
+        finalize=False,
+    )
+    assert eye.mapped_category_id == "eye"
+    assert eye.red_flags_triggered is False
+    assert 1 <= len(eye.clarifying_questions) <= 2
+
+    skin = deterministic_symptom_analyze(
+        "ত্বকে খুব চুলকানি এবং লাল র‍্যাশ বের হয়েছে",
+        [],
+        ALLOWED_CATEGORIES,
+        finalize=True,
+    )
+    assert skin.mapped_category_id == "skin"
+    assert skin.clarifying_questions == []
+
+    vague = deterministic_symptom_analyze(
+        "I just feel a bit off lately and want to talk to someone",
+        [],
+        ALLOWED_CATEGORIES,
+        finalize=True,
+    )
+    assert vague.mapped_category_id == "general"
+    assert vague.uncertainty_level == "high"
+
+
+def test_post_medgemma_validator_grounds_categories_and_enforces_safety():
+    # Unknown category from LLM must fall back to general.
+    ungrounded = validate_and_ground_navigation(
+        transcript="Mild dizziness for two days",
+        clarifying_answers=[],
+        allowed_categories=ALLOWED_CATEGORIES,
+        candidate_category_id="neurology",
+        detected_symptoms=["dizziness"],
+        urgency_flag="routine",
+        red_flags_detected=[],
+        uncertainty_level="low",
+        clarifying_questions=[],
+        explanation_en="See a specialist.",
+        explanation_bn="",
+        llm_model="medgemma2",
+        finalize=True,
+    )
+    assert ungrounded.mapped_category_id == "general"
+    assert ungrounded.fallback_used is True
+    assert ungrounded.fallback_reason == "ungrounded_category_fallback"
+    assert "navigation" in ungrounded.explanation_en.lower()
+    assert ungrounded.explanation_bn
+
+    # Deterministic red-flag overrides routine LLM output.
+    overridden = validate_and_ground_navigation(
+        transcript="I have chest pain and cannot breathe",
+        clarifying_answers=[],
+        allowed_categories=ALLOWED_CATEGORIES,
+        candidate_category_id="eye",
+        detected_symptoms=["chest pain"],
+        urgency_flag="routine",
+        red_flags_detected=[],
+        uncertainty_level="low",
+        clarifying_questions=[],
+        explanation_en="Routine visit",
+        explanation_bn="সাধারণ ভিজিট",
+        llm_model="medgemma2",
+        finalize=True,
+    )
+    assert overridden.red_flags_triggered is True
+    assert overridden.urgency_flag == "urgent_escalation"
+    assert overridden.mapped_category_id == "general"
+
+
+def test_inference_client_parses_json_fences_and_strips_pii():
+    captured_bodies: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured_bodies.append(json.loads(request.content.decode("utf-8")))
+        content = """```json
+        {
+          "detected_symptoms": ["itchy skin", "red rash"],
+          "urgency_flag": "routine",
+          "red_flags_detected": [],
+          "follow_up_questions": [],
+          "candidate_care_category_id": "skin",
+          "confidence": "high",
+          "explanation_en": "Skin care is the closest category for rash and itching.",
+          "explanation_bn": "চুলকানি ও র‍্যাশের জন্য ত্বক যত্ন বিভাগ উপযুক্ত।"
+        }
+        ```"""
+        return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
+
+    client = InferenceClient(
+        InferenceConfig(base_url="http://medgemma.local/v1", model="medgemma2"),
+        transport=httpx.MockTransport(handler),
+    )
+    result = client.analyze_symptoms(
+        transcript="I have an itchy red rash on my arm",
+        clarifying_answers=[],
+        allowed_categories=ALLOWED_CATEGORIES,
+        finalize=True,
+    )
+    assert result.mapped_category_id == "skin"
+    assert result.uncertainty_level == "low"
+    assert result.fallback_used is False
+    assert "Alex Taylor" not in json.dumps(captured_bodies)
+    assert "demo-alex" not in json.dumps(captured_bodies)
+
+
+def test_circuit_breaker_opens_after_three_failures_and_recovers():
+    now = [100.0]
+    calls = [0]
+
+    def failing_handler(_request: httpx.Request) -> httpx.Response:
+        calls[0] += 1
+        return httpx.Response(503, json={"error": "model overloaded"})
+
+    breaker = CircuitBreaker(failure_threshold=3, cooldown_seconds=60.0, clock=lambda: now[0])
+    client = InferenceClient(
+        InferenceConfig(base_url="http://medgemma.local/v1", model="medgemma2"),
+        circuit_breaker=breaker,
+        transport=httpx.MockTransport(failing_handler),
+    )
+
+    for _ in range(3):
+        with pytest.raises(InferenceUnavailableError) as exc:
+            client.analyze_symptoms(
+                transcript="Dry eyes from screens",
+                clarifying_answers=[],
+                allowed_categories=ALLOWED_CATEGORIES,
+                finalize=True,
+            )
+        assert exc.value.reason == "ai_http_error"
+
+    assert breaker.is_open() is True
+    assert calls[0] == 3
+
+    # While open, request short-circuits without hitting network.
+    with pytest.raises(InferenceUnavailableError) as exc:
+        client.analyze_symptoms(
+            transcript="Dry eyes from screens",
+            clarifying_answers=[],
+            allowed_categories=ALLOWED_CATEGORIES,
+            finalize=True,
+        )
+    assert exc.value.reason == "circuit_open"
+    assert calls[0] == 3
+
+    # After cooldown expires, half-open probe is permitted.
+    now[0] += 61.0
+    assert breaker.is_open() is False
+
+
+def test_asr_client_validates_audio_and_handles_pc2_worker_response():
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/transcribe"
+        return httpx.Response(
+            200,
+            json={
+                "transcript": "amar chokhe betha",
+                "detected_language": "bn",
+                "language_probability": 0.91,
+                "duration_ms": 340,
+                "asr_model": "faster-whisper-large-v3-turbo",
+            },
+        )
+
+    client = ASRClient(
+        ASRConfig(base_url="http://pc2.local:8001"),
+        transport=httpx.MockTransport(handler),
+    )
+    out = client.transcribe(
+        audio_bytes=b"fake-opus-bytes",
+        filename="voice.webm",
+        content_type="audio/webm;codecs=opus",
+        language="bn",
+    )
+    assert out.transcript == "amar chokhe betha"
+    assert out.detected_language == "bn"
+    assert out.asr_model == "faster-whisper-large-v3-turbo"
+
+    with pytest.raises(HTTPException) as bad_mime:
+        client.transcribe(audio_bytes=b"abc", filename="note.txt", content_type="text/plain")
+    assert bad_mime.value.status_code == 415
+
+    with pytest.raises(HTTPException) as empty:
+        client.transcribe(audio_bytes=b"", filename="clip.m4a", content_type="audio/mp4")
+    assert empty.value.status_code == 422

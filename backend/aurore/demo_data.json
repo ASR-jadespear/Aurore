@@ -54,7 +54,11 @@
     {"id":"eye-topic","categoryId":"eye","when":[{"questionId":"concern","optionValues":["eye"]}],"evidenceQuestionIds":["eye-focus","eye-vision","eye-comfort"],"explanation":"An Eye care selection in the initial question maps to Eye care. The follow-up answers provide topics for the visit summary."},
     {"id":"skin-topic","categoryId":"skin","when":[{"questionId":"concern","optionValues":["skin"]}],"evidenceQuestionIds":["skin-focus","skin-appearance","skin-routine"],"explanation":"A Skin care selection in the initial question maps to Skin care. The follow-up answers provide topics for the visit summary."},
     {"id":"general-topic","categoryId":"general","when":[{"questionId":"concern","optionValues":["general","unsure"]}],"evidenceQuestionIds":["general-focus","general-checkup","general-follow-up"],"explanation":"General health and Not sure selections in the initial question map to General consultation."},
-    {"id":"general-fallback","categoryId":"general","when":[],"evidenceQuestionIds":["eye-focus","skin-focus","general-focus"],"explanation":"The selected option has no matching demo transition or category rule. General consultation is the configured fallback."}
+    {"id":"general-fallback","categoryId":"general","when":[],"evidenceQuestionIds":["eye-focus","skin-focus","general-focus"],"explanation":"The selected option has no matching demo transition or category rule. General consultation is the configured fallback."},
+    {"id":"ai-eye-navigation","categoryId":"eye","when":[],"evidenceQuestionIds":[],"explanation":"Verified symptom intake mapped to Eye care via grounded consultation categories (non-diagnostic mock navigation)."},
+    {"id":"ai-skin-navigation","categoryId":"skin","when":[],"evidenceQuestionIds":[],"explanation":"Verified symptom intake mapped to Skin care via grounded consultation categories (non-diagnostic mock navigation)."},
+    {"id":"ai-general-navigation","categoryId":"general","when":[],"evidenceQuestionIds":[],"explanation":"Verified symptom intake mapped to General consultation via grounded consultation categories (non-diagnostic mock navigation)."},
+    {"id":"safety-urgent-escalation","categoryId":"general","when":[],"evidenceQuestionIds":[],"explanation":"Deterministic red-flag safety gate detected urgent warning signs and escalated immediately to urgent/emergency care guidance (non-diagnostic)."}
   ],
   "doctors": [
     {"id":"mina","name":"Dr. Mina Rayhan","initials":"MR","facilityId":"cedarwell"},

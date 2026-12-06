@@ -1,10 +1,11 @@
-import { CheckCircle2, ClipboardCheck } from 'lucide-react'
-import { useEffect, useRef } from 'react'
-import { Link } from 'react-router-dom'
+import { CheckCircle2, ClipboardCheck, Mic } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
 
 import { AnswerSummary } from '@/components/assessment/answer-summary'
 import { QuestionStep } from '@/components/assessment/question-step'
 import { RecommendationExplanation } from '@/components/assessment/recommendation-explanation'
+import { SymptomIntakePanel } from '@/components/assessment/symptom-intake-panel'
 import { Feedback } from '@/components/shared/feedback'
 import { PageHeader } from '@/components/shared/page-header'
 import { IconTile, Panel } from '@/components/shared/panel'
@@ -13,9 +14,71 @@ import { useApiAssessmentSession } from '@/features/assessment/use-api-assessmen
 import { useAssessmentSession } from '@/features/assessment/use-assessment-session'
 import { dataMode } from '@/features/demo/api-client'
 import { useDemoSession } from '@/features/demo/session-context'
+import { cn } from '@/lib/utils'
+
+type AssessmentMode = 'symptom-intake' | 'guided'
 
 export function AssessmentPage() {
-  return dataMode === 'mock' ? <MockAssessment /> : <ApiAssessment />
+  const [params, setParams] = useSearchParams()
+  const initialMode: AssessmentMode = params.get('mode') === 'guided' ? 'guided' : 'symptom-intake'
+  const [mode, setMode] = useState<AssessmentMode>(initialMode)
+
+  function switchMode(next: AssessmentMode) {
+    setMode(next)
+    if (next === 'guided') setParams({ mode: 'guided' }, { replace: true })
+    else setParams({}, { replace: true })
+  }
+
+  return (
+    <div className="mx-auto max-w-6xl space-y-6">
+      <PageHeader
+        eyebrow={mode === 'symptom-intake' ? 'Feature 1 · Voice & symptom intake' : 'Demo questionnaire'}
+        title="Health assessment"
+        description={mode === 'symptom-intake'
+          ? 'Speak or type fictional symptoms in English, বাংলা, or Banglish, verify your transcript, and map to a grounded care category.'
+          : 'Try a guided deterministic assessment with sample answers. Please use fictional information.'}
+      />
+
+      <div
+        role="tablist"
+        aria-label="Assessment intake mode"
+        className="inline-flex w-full flex-wrap gap-2 rounded-2xl border bg-card p-1.5 sm:w-auto"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === 'symptom-intake'}
+          onClick={() => switchMode('symptom-intake')}
+          className={cn(
+            'inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold transition-colors sm:flex-none',
+            mode === 'symptom-intake'
+              ? 'bg-primary text-primary-foreground shadow-xs'
+              : 'text-muted-foreground hover:bg-secondary hover:text-foreground',
+          )}
+        >
+          <Mic className="size-4" aria-hidden="true" /> Voice &amp; Symptom Intake
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === 'guided'}
+          onClick={() => switchMode('guided')}
+          className={cn(
+            'inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold transition-colors sm:flex-none',
+            mode === 'guided'
+              ? 'bg-primary text-primary-foreground shadow-xs'
+              : 'text-muted-foreground hover:bg-secondary hover:text-foreground',
+          )}
+        >
+          <ClipboardCheck className="size-4" aria-hidden="true" /> Guided Questionnaire (v0.1)
+        </button>
+      </div>
+
+      {mode === 'symptom-intake'
+        ? <SymptomIntakePanel />
+        : dataMode === 'mock' ? <MockAssessment /> : <ApiAssessment />}
+    </div>
+  )
 }
 
 function MockAssessment() {
@@ -45,12 +108,7 @@ function AssessmentScreen({ controller, retryStart }: {
   }, [step?.question.id, result])
 
   return (
-    <div className="mx-auto max-w-6xl space-y-7">
-      <PageHeader
-        eyebrow="Demo questionnaire"
-        title="Health assessment"
-        description="Try a guided assessment with sample answers. Please use fictional information."
-      />
+    <>
       {!step ? (
         <Panel>
           <Feedback tone={error ? 'error' : 'loading'}>{error ?? 'Starting your local demo assessment…'}</Feedback>
@@ -107,6 +165,6 @@ function AssessmentScreen({ controller, retryStart }: {
         </Panel>
         <AnswerSummary answers={answers} />
       </div>}
-    </div>
+    </>
   )
 }

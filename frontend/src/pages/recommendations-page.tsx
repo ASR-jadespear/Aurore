@@ -17,7 +17,8 @@ const provider = dataMode === 'mock' ? createMockDoctorProvider(Date.now()) : ap
 export function RecommendationsPage() {
   const { sessions, historyLoading, historyLoadError } = useDemoSession()
   const [params] = useSearchParams()
-  const result = sessions[0]?.result
+  const latest = sessions[0]
+  const result = latest?.result
   const browseAll = params.get('browse') === 'all'
   const categoryId = browseAll ? null : result?.category.id ?? null
 
@@ -45,7 +46,7 @@ export function RecommendationsPage() {
               </Link>
             </Button>}
           </div>
-          {result ? <RecommendationExplanation result={result} /> :
+          {result ? <RecommendationExplanation result={result} intakeTrace={latest?.intakeTrace} /> :
             <p role="status" className="mt-4 text-sm text-muted-foreground">
               {historyLoading ? 'Loading assessment history…'
                 : historyLoadError ? 'Assessment history could not be loaded.'
@@ -54,9 +55,9 @@ export function RecommendationsPage() {
         </Panel>
         <Panel>
           <IconTile icon={CalendarDays} className="mb-3" />
-          <PanelHeading title="Preview available times" />
-          <p className="mt-2 text-base leading-6 text-muted-foreground">Select a sample slot to preview it here, on your dashboard, or in history. Selections last until you reload.</p>
-          <Badge variant="secondary" className="mt-3">Demo availability</Badge>
+          <PanelHeading title="Atomic slot booking" />
+          <p className="mt-2 text-base leading-6 text-muted-foreground">Select any future slot below and confirm to reserve it atomically in PostgreSQL. Conflicting double-bookings are prevented.</p>
+          <Badge variant="secondary" className="mt-3">Synthetic schedule</Badge>
         </Panel>
       </div>
       {(browseAll || result) && <DoctorDirectory key={categoryId ?? 'browse'} categoryId={categoryId} provider={provider} />}

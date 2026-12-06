@@ -21,23 +21,22 @@ Organize `compose.yaml` using **profiles** so anyone can boot the minimal stack 
 
 | Service | Container Image / Base | Profile | Idle RAM Target | Purpose |
 | :--- | :--- | :--- | :--- | :--- |
-| **`edge`** | `caddy:2-alpine` (or `nginx:alpine`) + built React PWA static assets | `core` (default) | ~25 MB | TLS termination, gzip/brotli static serving, `/api/*` + SSE reverse proxy, rate limits. |
-| **`api`** | Multi-stage `python:3.12-slim` (FastAPI + SQLAlchemy + psycopg + Pydantic) | `core` (default) | ~120–180 MB | Auth, deterministic intake, doctor matching, booking, timelines, presigned URLs. |
-| **`migrate`** | Same `api` image (`alembic upgrade head`) | `core` (one-shot init) | Exits after run | Idempotent DB migration before `api` starts (`service_completed_successfully`). |
-| **`postgres`** | `postgres:17` (or `18`) | `core` (default) | ~150–250 MB | 3NF source of truth, RLS, procedures, triggers, optional `SKIP LOCKED` queue. |
-| **`minio`** | `minio/minio` + bucket init | `core` / `storage` | ~120 MB | S3-compatible object storage for prescription photos, lab PDFs, ephemeral voice. |
-| **`redis`** | `redis:7-alpine` | `scale` (optional) | ~25 MB | ARQ job broker, rate-limit counters, short-TTL doctor slot/catalog cache. |
-| **`worker-doc`** | `python:3.12-slim` + `PyMuPDF`, `FFmpeg`, `PaddleOCR` (CPU/ONNX), `httpx` | `ai-cpu` / `full` | ~400–700 MB | Tier A/B OCR + audio normalization + MedGemma API caller (no local LLM weights). |
-| **`asr`** | `faster-whisper` (`large-v3-turbo` INT8) / `MedASR` microservice | `ai-cpu` / `ai-gpu` | ~2–3 GB | Dedicated speech-to-text HTTP service with Silero VAD verification. |
+| **`postgres`** | `postgres:17` (`pg_trgm` enabled) | default | ~150–250 MB | 3NF source of truth, RLS, procedures, triggers, `symptom_lexicon`, `SKIP LOCKED` job queue. |
+| **`migrate`** | `backend/Dockerfile` (`alembic upgrade head && python -m aurore.seed`) | `full` | Exits after run | Idempotent DB migration & seed before `api` starts (`service_completed_successfully`). |
+| **`api`** | Multi-stage `backend/Dockerfile` (`python:3.12-slim`, non-root `appuser`) | `full` | ~120–180 MB | Auth, deterministic intake, `pg_trgm` safety gate, batched doctor discovery, atomic booking. |
+| **`edge`** | Multi-stage `frontend/Dockerfile` (`node:22-alpine` build + `caddy:2-alpine`) | `full` | ~25 MB | Brotli/Zstd/Gzip static PWA serving, `/api/*` + `/healthz` + `/readyz` reverse proxy. |
+| **`asr-cpu` / `asr-gpu`** | `worker/asr/Dockerfile.cpu` or `Dockerfile` (`faster-whisper` + `ffmpeg`) | `asr-cpu` / `asr-gpu` | ~1.5–2.5 GB | Isolated speech-to-text HTTP worker (`POST /transcribe`, 16 kHz mono WAV normalization). |
+| **`minio`** *(Phase 3)* | `minio/minio` + bucket init | `storage` | ~120 MB | S3-compatible object storage for prescription photos & lab PDFs. |
+| **`worker-doc`** *(Phase 3)* | `python:3.12-slim` + `PyMuPDF`, `httpx` (+ optional `PaddleOCR`) | `ai-cpu` / `full` | ~300–500 MB | Tier A digital PDF extraction + Tier B/C MedGemma VLM caller (no local LLM weights). |
 | **`medgemma`** | `vllm/vllm-openai` (Prod GPU) OR `ollama/ollama` (Local Dev) | `ai-gpu` / `ai-local` | ~4.5 GB (E4B) – ~18 GB (26B Q4) | Isolated OpenAI-compatible inference server (`--gpus all`). |
 
 ### Total Footprint by Mode
 - **Mode 1 — Core + Cloud/External AI Adapter (Ultra-Lightweight VPS / Laptop):**
-  - Runs `edge` + `api` + `postgres` + `minio`: **~450–600 MB total RAM**, runs smoothly on a $5–$12/month 2 vCPU / 2 GB RAM cloud server or any team laptop.
+  - Runs `edge` + `api` + `postgres` (plus `minio` in Phase 3): **~350–550 MB total RAM**, runs smoothly on a $5–$12/month 2 vCPU / 2 GB RAM cloud server or any team laptop.
 - **Mode 2 — Self-Hosted Local Dev (No Dedicated Server GPU):**
-  - `core` + `worker-doc` + local `Ollama` (`medgemma-1.5-4b-it` or `medgemma-2-E4B-it` quantized) + `faster-whisper` INT8 CPU/iGPU: fits on a **16 GB RAM developer machine**.
+  - `full` + `asr-cpu` + local `Ollama` (`medgemma-1.5-4b-it` or `medgemma-2-E4B-it` quantized): fits on a **16 GB RAM developer machine**.
 - **Mode 3 — Full Self-Hosted Clinical/Academic Server (GPU):**
-  - `core` + `redis` + `worker-doc` + `asr` + `vLLM` (`medgemma-2-26B-MoE-it` AWQ/Q4 or `medgemma-2-E4B-it`) on a **24 GB VRAM GPU** (RTX 3090/4090/A10G/L4).
+  - `full` + `asr-gpu` + `worker-doc` + `vLLM` (`medgemma-2-26B-MoE-it` AWQ/Q4 or `medgemma-2-E4B-it`) on a **24 GB VRAM GPU** (RTX 3090/4090/A10G/L4).
 
 ---
 
@@ -50,7 +49,7 @@ Apply these non-negotiable standards across every Dockerfile:
 3. **Aggressive `.dockerignore`:** Exclude `.git`, `node_modules`, `.venv`, `__pycache__`, `*.pdf`, test artifacts, and local model checkpoints.
 4. **Explicit Healthchecks & Graceful Shutdown:**
    - Every service implements `/healthz` (liveness) and `/readyz` (verifies PostgreSQL connectivity).
-   - Uvicorn/ARQ handle `SIGTERM` cleanly so in-flight bookings or OCR jobs finish before container cycling.
+   - Uvicorn handles `SIGTERM` cleanly so in-flight bookings or OCR jobs finish before container cycling.
 5. **Immutable Config & Secrets:**
    - Zero hardcoded passwords in production compose files (keep `aurore_local` strictly in `.env.example` / local dev overrides). Inject `DATABASE_URL`, `JWT_SECRET`, `MINIO_ACCESS_KEY`, and `MEDGEMMA_API_KEY` via `.env` / Docker secrets.
 
@@ -61,12 +60,12 @@ Apply these non-negotiable standards across every Dockerfile:
 | Bottleneck | Why Naive Apps Break | Aurore Engineering Solution |
 | :--- | :--- | :--- |
 | **8 MB Phone Photos** | Slow 4G upload; exhausts FastAPI RAM & proxy buffers. | **Client-side Canvas resize + WebP/JPEG compression (< 400 KB)** + **Direct Presigned PUT to MinIO/S3** (0 bytes pass through FastAPI). |
-| **Long AI/OCR Requests (3–15s)** | Blocks Uvicorn worker threads; mobile requests time out at 30s. | **Async 202 Queue (`PostgreSQL SKIP LOCKED` initially → `Redis + ARQ` at scale)** + **SSE progress stream** (`/api/jobs/{id}/events`). |
+| **Long AI/OCR Requests (3–15s)** | Blocks ASGI event loop; mobile requests time out at 30s. | **Threadpool/async non-blocking adapters** for interactive triage + **PostgreSQL `FOR UPDATE SKIP LOCKED` job queue** (no Redis required) + **SSE progress stream** (`/api/jobs/{id}/events`) for OCR. |
 | **Database Connection Exhaustion** | 20 FastAPI/worker replicas open 500 idle Postgres connections. | **SQLAlchemy pool sizing + PgBouncer** in transaction pooling mode in production (note: set `SET LOCAL` per transaction for RLS compatibility). |
-| **Voice Audio Bloat** | Uncompressed WAV recordings eat mobile data & trigger Whisper hallucinations on silence. | **Browser Silero VAD** trims silence + `MediaRecorder` Opus/AAC at ~48–64 kbps (~200 KB / 30s) + server FFmpeg normalization. |
-| **Expensive GPU Calls on Clean PDFs** | Sending crisp digital diagnostic PDFs to a 26B VLM wastes GPU cycles. | **Tiered Router:** `PyMuPDF` parses digital PDFs in ~50 ms on CPU; `PaddleOCR` handles printed lab tables; `MedGemma` handles only messy handwriting & semantic structuring. |
-| **Bundle Bloat on Mobile Browsers** | Shipping charts, camera cropper, and ONNX VAD on first load hurts 3G/4G TTI. | **Route-based `React.lazy()` code splitting** + Workbox PWA caching; keep initial bundle `< 200 KB` gzipped. |
-| **Frequent Directory/Schedule Reads** | Repeatedly querying static specialty/category/facility lists. | HTTP `ETag`/`Cache-Control` for catalog endpoints + indexed PostgreSQL partial/composite indexes (`DB-08`) + optional Redis short-TTL cache. |
+| **Voice Audio Bloat** | Uncompressed WAV recordings eat mobile data & trigger Whisper hallucinations on silence. | **Browser `MediaRecorder` Opus/AAC at ~48 kbps (~200 KB / 30s)** + Web Audio level detection + server FFmpeg `16 kHz` WAV normalization. |
+| **Expensive GPU Calls on Clean PDFs** | Sending crisp digital diagnostic PDFs to a VLM wastes GPU cycles. | **Lean Tiered Router:** `PyMuPDF` parses digital PDFs in ~50 ms on CPU; **MedGemma VLM** (with optional `PaddleOCR` pre-pass) handles scanned lab grids and handwritten Rx, normalized via `pg_trgm`. |
+| **N+1 Slot & Directory Queries** | Fetching `/doctors/{id}/slots` per doctor creates 12+ round trips on mobile 4G. | **Single-query batched `slots` in `GET /api/doctors`** + HTTP `ETag`/`Cache-Control` + indexed PostgreSQL partial/composite indexes (`DB-08`). |
+| **Bundle Bloat on Mobile Browsers** | Shipping charts, camera cropper, and heavy WASM on first load hurts 3G/4G TTI. | **Zero-dependency PWA (`manifest.webmanifest` + `sw.js` shell cache)** + route-based `React.lazy()` code splitting; initial bundle `< 165 KB` gzipped. |
 
 ---
 

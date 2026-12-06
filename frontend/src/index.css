@@ -47,8 +47,8 @@
 }
 
 @theme inline {
-  --font-sans: "Geist Variable", "Segoe UI", sans-serif;
-  --font-heading: "Geist Variable", "Segoe UI", sans-serif;
+  --font-sans: "Geist Variable", "Noto Sans Bengali", "Segoe UI", sans-serif;
+  --font-heading: "Geist Variable", "Noto Sans Bengali", "Segoe UI", sans-serif;
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);

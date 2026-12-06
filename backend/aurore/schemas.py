@@ -71,6 +71,33 @@ class ActiveAssessment(WireModel):
     answers: list[Answer]
 
 
+class IntakeClarifyingAnswer(WireModel):
+    question_id: Annotated[str, StringConstraints(min_length=1, max_length=64)]
+    question_label: Annotated[str, StringConstraints(min_length=1, max_length=240)]
+    answer_value: Annotated[str, StringConstraints(min_length=1, max_length=160)]
+    answer_label: Annotated[str, StringConstraints(min_length=1, max_length=240)]
+
+
+class IntakeTraceSummary(WireModel):
+    trace_id: UUID
+    input_channel: Literal["text", "voice_verified"]
+    asr_model: str | None = None
+    detected_language: str | None = None
+    user_verified_transcript: str
+    extracted_symptoms: list[str]
+    llm_model: str | None = None
+    prompt_version: str
+    urgency_flag: Literal["routine", "prompt", "urgent_escalation"]
+    red_flags_triggered: bool
+    red_flags: list[str]
+    uncertainty_level: Literal["low", "medium", "high"]
+    fallback_used: bool
+    fallback_reason: str | None = None
+    explanation_en: str
+    explanation_bn: str
+    clarifying_answers: list[IntakeClarifyingAnswer] = Field(default_factory=list)
+
+
 class CompletedAssessment(WireModel):
     status: Literal["completed"] = "completed"
     id: UUID
@@ -78,6 +105,9 @@ class CompletedAssessment(WireModel):
     completed_at: datetime
     answers: list[Answer]
     result: Result
+    intake_mode: Literal["deterministic_rule", "medgemma_assisted", "safety_escalation"] = "deterministic_rule"
+    input_channel: Literal["form", "text", "voice_verified"] = "form"
+    intake_trace: IntakeTraceSummary | None = None
 
 
 class Doctor(WireModel):
@@ -117,3 +147,95 @@ class Directory(WireModel):
     facilities: list[Facility]
     doctor_specialties: list[DoctorSpecialty]
     permitted_specialty_ids: list[str]
+    slots: list[Slot] = Field(default_factory=list)
+
+
+class AiStatus(WireModel):
+    medgemma_configured: bool
+    medgemma_model: str | None = None
+    medgemma_circuit_open: bool
+    asr_configured: bool
+    asr_circuit_open: bool
+    deterministic_fallback_ready: Literal[True] = True
+
+
+class VoiceTranscribeResponse(WireModel):
+    transcript: str
+    detected_language: str
+    language_probability: float | None = None
+    duration_ms: int
+    asr_model: str
+
+
+class ClarifyingQuestionOption(WireModel):
+    value: str
+    label_en: str
+    label_bn: str
+
+
+class ClarifyingQuestion(WireModel):
+    id: str
+    prompt_en: str
+    prompt_bn: str
+    options: list[ClarifyingQuestionOption]
+
+
+class SymptomIntakeRequest(WireModel):
+    patient_id: Key
+    transcript: Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=2000)]
+    input_channel: Literal["text", "voice_verified"] = "text"
+    asr_model: Annotated[str | None, StringConstraints(max_length=120)] = None
+    detected_language: Annotated[str | None, StringConstraints(max_length=16)] = None
+    clarifying_answers: list[IntakeClarifyingAnswer] = Field(default_factory=list, max_length=5)
+    finalize: bool = False
+
+
+class ClarifyingIntakeResponse(WireModel):
+    status: Literal["needs-clarification"] = "needs-clarification"
+    detected_language: str
+    extracted_symptoms: list[str]
+    urgency_flag: Literal["routine", "prompt", "urgent_escalation"]
+    red_flags_triggered: bool = False
+    red_flags: list[str] = Field(default_factory=list)
+    uncertainty_level: Literal["low", "medium", "high"]
+    preliminary_category: Category | None = None
+    clarifying_questions: list[ClarifyingQuestion]
+    explanation_en: str
+    explanation_bn: str
+    llm_model: str | None = None
+    fallback_used: bool
+    fallback_reason: str | None = None
+
+
+class CompletedIntakeResponse(WireModel):
+    status: Literal["completed"] = "completed"
+    assessment: CompletedAssessment
+
+
+class BookAppointmentRequest(WireModel):
+    patient_id: Key
+    doctor_id: Key
+    slot_id: Key
+    session_id: UUID | None = None
+    notes: Annotated[str | None, StringConstraints(strip_whitespace=True, max_length=280)] = None
+
+
+class AppointmentSlotView(WireModel):
+    id: str
+    doctor_id: str
+    starts_at: datetime
+    status: Literal["available", "unavailable"]
+
+
+class AppointmentView(WireModel):
+    id: UUID
+    patient_id: str
+    status: Literal["confirmed", "cancelled"]
+    doctor: Doctor
+    facility: Facility
+    slot: AppointmentSlotView
+    session_id: UUID | None = None
+    notes: str | None = None
+    booked_at: datetime
+    cancelled_at: datetime | None = None
+

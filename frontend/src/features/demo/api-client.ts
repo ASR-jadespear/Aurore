@@ -5,11 +5,23 @@ export const demoPatientId = 'demo-alex'
 
 export class DemoApiError extends Error {
   readonly status: number
+  readonly detail?: string
 
-  constructor(status: number) {
-    super(`The local demo API returned HTTP ${status}.`)
+  constructor(status: number, detail?: string) {
+    super(detail || `The local demo API returned HTTP ${status}.`)
     this.status = status
+    this.detail = detail
   }
+}
+
+export async function readApiErrorDetail(response: Response): Promise<string | undefined> {
+  try {
+    const body = (await response.json()) as { detail?: unknown }
+    if (typeof body?.detail === 'string' && body.detail.trim()) return body.detail.trim()
+  } catch {
+    // Non-JSON error bodies fall back to status code message.
+  }
+  return undefined
 }
 
 export async function demoApi<T>(path: string, body?: object): Promise<T> {
@@ -22,7 +34,7 @@ export async function demoApi<T>(path: string, body?: object): Promise<T> {
     body: body === undefined ? undefined : JSON.stringify(body),
     cache: 'no-store',
   })
-  if (!response.ok) throw new DemoApiError(response.status)
+  if (!response.ok) throw new DemoApiError(response.status, await readApiErrorDetail(response))
   return response.json() as Promise<T>
 }
 

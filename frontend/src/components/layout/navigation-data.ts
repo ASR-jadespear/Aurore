@@ -1,4 +1,4 @@
-import { ClipboardCheck, Clock3, Compass, LayoutDashboard } from 'lucide-react'
+import { ClipboardCheck, Clock3, Compass, LayoutDashboard, ShieldCheck } from 'lucide-react'
 
 import type { NavigationItem } from '@/types/navigation'
 
@@ -28,6 +28,12 @@ export const primaryNavigation: NavigationItem[] = [
     href: '/history',
     icon: Clock3,
   },
+  {
+    label: 'Role Portal',
+    description: 'Auth, RLS & records',
+    href: '/portal',
+    icon: ShieldCheck,
+  },
 ]
 
 export const routeTitles: Record<string, string> = {
@@ -35,4 +41,5 @@ export const routeTitles: Record<string, string> = {
   '/assessment': 'Assessment',
   '/recommendations': 'Recommendations',
   '/history': 'Assessment history',
+  '/portal': 'Role Portal',
 }

@@ -122,3 +122,22 @@ test('incompatible filters, unknown categories and absent availability return em
   assert.deepEqual(await discoverDoctors(provider, directory, 'skin', defaultDiscoveryFilters, now), [])
   assert.deepEqual(requested, [['d']])
 })
+
+test('batched directory slots skip N+1 listSlots HTTP calls', async () => {
+  let listSlotsCalls = 0
+  const batchedDirectory: DoctorDirectory = {
+    ...directory,
+    slots: [slot('a', 'batched-a1', 2), slot('a', 'batched-past', -1)],
+  }
+  const batchedProvider: DoctorDiscoveryProvider = {
+    async loadDirectory() { return batchedDirectory },
+    async listSlots() {
+      listSlotsCalls += 1
+      return []
+    },
+  }
+  const matches = await discoverDoctors(batchedProvider, batchedDirectory, 'eye', defaultDiscoveryFilters, now)
+  assert.equal(listSlotsCalls, 0)
+  assert.deepEqual(matches.map(({ doctor }) => doctor.id), ['a'])
+  assert.deepEqual(matches[0].slots.map(({ id }) => id), ['batched-a1'])
+})

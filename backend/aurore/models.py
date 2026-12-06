@@ -2,9 +2,10 @@ from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import (
-    CheckConstraint, DateTime, ForeignKey, ForeignKeyConstraint, Index, MetaData,
-    String, UniqueConstraint,
+    Boolean, CheckConstraint, DateTime, ForeignKey, ForeignKeyConstraint, Index, Integer, MetaData,
+    String, Text, UniqueConstraint, text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -121,6 +122,14 @@ class AssessmentSession(Base):
             name="completion_state",
         ),
         CheckConstraint("completed_at >= started_at", name="chronology"),
+        CheckConstraint(
+            "intake_mode IN ('deterministic_rule', 'medgemma_assisted', 'safety_escalation')",
+            name="known_intake_mode",
+        ),
+        CheckConstraint(
+            "input_channel IN ('form', 'text', 'voice_verified')",
+            name="known_input_channel",
+        ),
         Index("ix_assessment_sessions_patient_history", "patient_id", "completed_at"),
     )
     id: Mapped[UUID] = mapped_column(primary_key=True)
@@ -131,6 +140,8 @@ class AssessmentSession(Base):
     current_question_id: Mapped[str | None] = mapped_column(ForeignKey("questions.id"))
     result_rule_id: Mapped[str | None] = mapped_column(ForeignKey("consultation_rules.id"))
     revision: Mapped[int] = mapped_column(default=0)
+    intake_mode: Mapped[str] = mapped_column(String(32), default="deterministic_rule", server_default="deterministic_rule")
+    input_channel: Mapped[str] = mapped_column(String(32), default="form", server_default="form")
 
 
 class AssessmentAnswer(Base):
@@ -144,6 +155,40 @@ class AssessmentAnswer(Base):
     position: Mapped[int] = mapped_column(primary_key=True)
     question_id: Mapped[str] = mapped_column(String(64))
     option_value: Mapped[str] = mapped_column(String(64))
+
+
+class AiIntakeTrace(Base):
+    __tablename__ = "ai_intake_traces"
+    __table_args__ = (
+        CheckConstraint("input_channel IN ('text', 'voice_verified')", name="known_input_channel"),
+        CheckConstraint("urgency_flag IN ('routine', 'prompt', 'urgent_escalation')", name="known_urgency_flag"),
+        CheckConstraint("uncertainty_level IN ('low', 'medium', 'high')", name="known_uncertainty_level"),
+        CheckConstraint("latency_ms >= 0", name="latency_nonnegative"),
+        Index("ix_ai_intake_traces_session_id", "session_id"),
+        Index("ix_ai_intake_traces_patient_created", "patient_id", "created_at"),
+    )
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    session_id: Mapped[UUID | None] = mapped_column(ForeignKey("assessment_sessions.id", ondelete="CASCADE"))
+    patient_id: Mapped[str] = mapped_column(ForeignKey("demo_patients.id"))
+    input_channel: Mapped[str] = mapped_column(String(32))
+    asr_model: Mapped[str | None] = mapped_column(String(120))
+    detected_language: Mapped[str | None] = mapped_column(String(16))
+    user_verified_transcript: Mapped[str] = mapped_column(Text)
+    clarifying_qa_json: Mapped[list[dict]] = mapped_column(JSONB, default=list, server_default=text("'[]'::jsonb"))
+    extracted_symptoms_json: Mapped[list[str]] = mapped_column(JSONB, default=list, server_default=text("'[]'::jsonb"))
+    llm_model: Mapped[str | None] = mapped_column(String(120))
+    prompt_version: Mapped[str] = mapped_column(String(32))
+    urgency_flag: Mapped[str] = mapped_column(String(32))
+    red_flags_triggered: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    red_flags_json: Mapped[list[str]] = mapped_column(JSONB, default=list, server_default=text("'[]'::jsonb"))
+    uncertainty_level: Mapped[str] = mapped_column(String(16))
+    mapped_category_id: Mapped[str | None] = mapped_column(ForeignKey("consultation_categories.id"))
+    fallback_used: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    fallback_reason: Mapped[str | None] = mapped_column(String(120))
+    explanation_en: Mapped[str] = mapped_column(Text)
+    explanation_bn: Mapped[str] = mapped_column(Text)
+    latency_ms: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 class Facility(Base):
@@ -188,3 +233,59 @@ class AvailableSlot(Base):
     doctor_id: Mapped[str] = mapped_column(ForeignKey("doctors.id"))
     starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     status: Mapped[str] = mapped_column(String(16))
+
+
+class Appointment(Base):
+    __tablename__ = "appointments"
+    __table_args__ = (
+        CheckConstraint("status IN ('confirmed', 'cancelled')", name="known_status"),
+        CheckConstraint(
+            "(status = 'confirmed' AND cancelled_at IS NULL) OR "
+            "(status = 'cancelled' AND cancelled_at IS NOT NULL)",
+            name="cancellation_state",
+        ),
+        CheckConstraint("cancelled_at IS NULL OR cancelled_at >= booked_at", name="chronology"),
+        Index("ix_appointments_patient_booked", "patient_id", "booked_at"),
+        Index("ix_appointments_doctor_id", "doctor_id"),
+    )
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    patient_id: Mapped[str] = mapped_column(ForeignKey("demo_patients.id"))
+    doctor_id: Mapped[str] = mapped_column(ForeignKey("doctors.id"))
+    slot_id: Mapped[str] = mapped_column(ForeignKey("available_slots.id"))
+    session_id: Mapped[UUID | None] = mapped_column(ForeignKey("assessment_sessions.id", ondelete="SET NULL"))
+    status: Mapped[str] = mapped_column(String(24), default="confirmed", server_default="confirmed")
+    notes: Mapped[str | None] = mapped_column(String(280))
+    booked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+Index(
+    "uq_appointments_confirmed_slot",
+    Appointment.slot_id,
+    unique=True,
+    postgresql_where=Appointment.status == "confirmed",
+)
+
+
+class SymptomLexicon(Base):
+    __tablename__ = "symptom_lexicon"
+    __table_args__ = (
+        CheckConstraint("language IN ('en', 'bn', 'mixed')", name="known_language"),
+        CheckConstraint(
+            "(is_red_flag = false AND red_flag_code IS NULL AND red_flag_label IS NULL) OR "
+            "(is_red_flag = true AND red_flag_code IS NOT NULL AND red_flag_label IS NOT NULL)",
+            name="red_flag_metadata",
+        ),
+        UniqueConstraint("alias_text", "category_id"),
+        Index("ix_symptom_lexicon_category_id", "category_id"),
+    )
+    id: Mapped[str] = mapped_column(String(80), primary_key=True)
+    category_id: Mapped[str] = mapped_column(ForeignKey("consultation_categories.id"))
+    concept: Mapped[str] = mapped_column(String(160))
+    alias_text: Mapped[str] = mapped_column(String(160))
+    language: Mapped[str] = mapped_column(String(16))
+    is_red_flag: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    red_flag_code: Mapped[str | None] = mapped_column(String(64))
+    red_flag_label: Mapped[str | None] = mapped_column(String(160))
+
+

@@ -10,6 +10,7 @@ export type DoctorDirectory = {
   facilities: readonly Facility[]
   doctorSpecialties: readonly DoctorSpecialty[]
   permittedSpecialtyIds?: readonly string[]
+  slots?: readonly AvailableSlot[]
 }
 
 export interface DoctorDiscoveryProvider {
