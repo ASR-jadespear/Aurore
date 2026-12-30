@@ -34,7 +34,7 @@ def engine():
             config = Config(Path(__file__).parents[1] / "alembic.ini")
             with test_engine.connect() as connection:
                 config.attributes["connection"] = connection
-                command.upgrade(config, "head")
+                command.upgrade(config, "0001")
             with Session(test_engine) as db, db.begin():
                 seed(db, datetime.now(UTC).date())
             yield test_engine

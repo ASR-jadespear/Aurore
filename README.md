@@ -56,6 +56,19 @@ Open [Assessment History](http://127.0.0.1:5173/history). If Vite is already run
 
 The seed is safe to rerun. It inserts the questionnaire, Alex Taylor’s synthetic profile and sample history, and 12 fictional doctors. It generates slot times relative to the UTC date of the seed run. Rerun `python -m aurore.seed` to refresh demo slot dates, or pass `--as-of YYYY-MM-DD` for a reproducible schedule.
 
+## Expanded database schema
+
+Alembic revision `0002` installs [backend/aurore_schema.sql](backend/aurore_schema.sql) in the `aurore` schema on PostgreSQL 15 or newer. The original `public` tables continue to serve the v0.1 demo and retain its existing records. Run migrations with a local database role permitted to create schemas, the `citext` and `btree_gist` extensions, and the `aurore_*` group roles. The Compose database owner has those permissions. Apply the SQL through Alembic so the revision is recorded. Revision `0002` has no automatic downgrade because dropping the schema would erase clinical records. Keep this baseline SQL fixed after deployment and put later schema changes in new revisions.
+
+The schema covers identity and recovery, role assignments, independent consent, versioned intake protocols, facilities and doctor verification, appointment occupancy, record sharing, consultations and follow-ups, reviewed document extraction, chartable readings, reminders, library publishing, alerts, and audit history. `X-Aurore-Demo: local` is only the existing loopback demo check. Future authenticated services must use dedicated database logins and set `aurore.user_id` from a server-verified identity for each transaction. Keep the app, account-recovery, analytics, and worker database roles separate.
+
+FastAPI serves two additional read endpoints through the optional-data directory views:
+
+- `GET /api/facilities?district=Dhaka` returns listed facilities with contact details when available, service names, and manually maintained status metadata. Demo seeds leave facility status unknown and flag the entries as fictional.
+- `GET /api/library/articles?language=bn&search=...` returns published articles in the requested language with sources. A fresh database has an empty library until qualified reviewers publish content.
+
+The API selects the read-only `aurore_directory` role for these queries. A separate non-owner API login needs membership in that role. The schema can record model versions, extracted output, and provider-confirmed records. The local demo does not run MedGemma or Qwen, process uploads, send reminders, or expose authenticated write endpoints for the expanded schema.
+
 ## Troubleshoot assessment history
 
 The history request is `GET /api/patients/demo-alex/history` with `X-Aurore-Demo: local`. HTTP 200 returns an array of completed assessments. Each entry has `id`, `status: "completed"`, `startedAt`, `completedAt`, `answers`, and `result`. The result contains the mock category, selected concern, relevant answers, and rule.
@@ -93,7 +106,7 @@ On Overview, **Reset demo data** asks for confirmation before clearing added syn
 
 Use the [patient journey QA checklist](QA-CHECKLIST.md) to rehearse the demo and check failure states.
 
-Backend integration tests run real migrations and seed data into temporary schemas on a local PostgreSQL test database. Use a role with permission to create schemas there. For the Docker instance above, create the test database once:
+Backend integration tests run migrations and seed data in temporary PostgreSQL schemas and a disposable database. Use a role with permission to create schemas, test databases, extensions, and the Aurore group roles. For the Docker instance above, create the test database once:
 
 ```bash
 docker compose exec -T postgres createdb -U aurore aurore_test

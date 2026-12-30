@@ -2,7 +2,9 @@ import argparse
 import json
 from datetime import UTC, date, datetime
 from pathlib import Path
+from uuid import NAMESPACE_URL, uuid5
 
+from sqlalchemy import text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -77,6 +79,26 @@ def seed(db: Session, as_of: date):
                                option_value=answer, revision=assignment.revision), now=started)
 
 
+def seed_platform_directory(db: Session):
+    fixture = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    for row in fixture["facilities"]:
+        db.execute(text("""
+            INSERT INTO aurore.localities (division, district, area_name)
+            VALUES ('Dhaka', :district, 'Demo locality')
+            ON CONFLICT (division, district, area_name) DO NOTHING
+        """), {"district": row["district"]})
+        db.execute(text("""
+            INSERT INTO aurore.facilities (facility_id, name, facility_type, locality_id, address, is_demo)
+            SELECT :id, :name, 'clinic', locality_id, 'Fictional address for demonstration', true
+              FROM aurore.localities
+             WHERE division = 'Dhaka' AND district = :district AND area_name = 'Demo locality'
+            ON CONFLICT (facility_id) DO NOTHING
+        """), {
+            "id": uuid5(NAMESPACE_URL, f"urn:aurore:demo-facility:{row['id']}"),
+            "name": row["name"], "district": row["district"],
+        })
+
+
 def main():
     parser = argparse.ArgumentParser(description="Seed local synthetic Aurore records.")
     parser.add_argument("--as-of", type=date.fromisoformat, default=datetime.now(UTC).date(),
@@ -86,6 +108,7 @@ def main():
     try:
         with Session(engine) as db, db.begin():
             seed(db, args.as_of)
+            seed_platform_directory(db)
     finally:
         engine.dispose()
     print(f"Seeded local synthetic demo data (slot reference: {args.as_of}).")

@@ -117,3 +117,39 @@ class Directory(WireModel):
     facilities: list[Facility]
     doctor_specialties: list[DoctorSpecialty]
     permitted_specialty_ids: list[str]
+
+
+class FacilityDirectoryEntry(WireModel):
+    facility_id: UUID
+    name: str
+    facility_type: Literal["hospital", "clinic", "diagnostic_center", "pharmacy", "ambulance", "other"]
+    division: str
+    district: str
+    area_name: str
+    address: str
+    phone: str | None
+    email: str | None
+    website: str | None
+    operational_status: Literal["open", "limited", "closed", "unknown"]
+    status_note: str | None
+    status_updated_at: datetime
+    is_demo: bool
+    confirm_before_travel: Literal[True]
+    services: list[str]
+    services_bn: list[str]
+
+
+class LibrarySource(WireModel):
+    title: str
+    publisher: str | None
+    url: str | None
+
+
+class LibraryArticle(WireModel):
+    slug: str
+    article_version_id: UUID
+    published_at: datetime
+    language: Literal["en", "bn"]
+    title: str
+    body: str
+    sources: list[LibrarySource]

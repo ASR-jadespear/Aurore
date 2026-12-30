@@ -1,5 +1,5 @@
 from contextlib import asynccontextmanager
-from typing import Annotated
+from typing import Annotated, Literal
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -10,7 +10,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import assessments, discovery, schemas as s
+from . import assessments, discovery, platform_directory, schemas as s
 from .db import database_url, make_engine
 
 LOOPBACK_HOSTS = ("127.0.0.1", "localhost")
@@ -86,6 +86,19 @@ def get_doctors(
 @router.get("/doctors/{id}/slots", response_model=list[s.Slot])
 def get_slots(id: s.Key, db: DB, within_days: Window = None):
     return discovery.doctor_slots(db, id, within_days)
+
+
+@router.get("/facilities", response_model=list[s.FacilityDirectoryEntry])
+def get_facilities(db: DB, district: Annotated[str | None, Query(max_length=80)] = None):
+    return platform_directory.list_facilities(db, district)
+
+
+@router.get("/library/articles", response_model=list[s.LibraryArticle])
+def get_library(
+    db: DB, language: Literal["en", "bn"] = "en",
+    search: Annotated[str | None, Query(max_length=120)] = None,
+):
+    return platform_directory.list_articles(db, language, search)
 
 
 def create_app(engine: Engine | None = None):
