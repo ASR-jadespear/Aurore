@@ -6,6 +6,7 @@ import { AssessmentPage } from '@/pages/assessment-page'
 import { DashboardPage } from '@/pages/dashboard-page'
 import { HistoryPage } from '@/pages/history-page'
 import { NotFoundPage } from '@/pages/not-found-page'
+import { PortalPage } from '@/pages/portal-page'
 import { RecommendationsPage } from '@/pages/recommendations-page'
 
 function App() {
@@ -18,6 +19,7 @@ function App() {
             <Route path="assessment" element={<AssessmentPage />} />
             <Route path="recommendations" element={<RecommendationsPage />} />
             <Route path="history" element={<HistoryPage />} />
+            <Route path="portal" element={<PortalPage />} />
             <Route path="*" element={<NotFoundPage />} />
           </Route>
         </Routes>

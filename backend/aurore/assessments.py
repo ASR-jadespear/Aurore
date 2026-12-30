@@ -137,6 +137,48 @@ def submit(db: Session, assessment: m.AssessmentSession, request: s.SubmitAnswer
     return question_view(db, assessment) if next_id else completed_view(db, assessment)
 
 
+def _trace_summary(db: Session, session_id: UUID) -> s.IntakeTraceSummary | None:
+    trace = db.scalar(
+        select(m.AiIntakeTrace)
+        .where(m.AiIntakeTrace.session_id == session_id)
+        .order_by(m.AiIntakeTrace.created_at.desc())
+        .limit(1)
+    )
+    if trace is None:
+        return None
+    clarifying = [
+        s.IntakeClarifyingAnswer.model_validate(item)
+        for item in (trace.clarifying_qa_json or [])
+        if isinstance(item, dict)
+    ]
+    reasoning_obj = None
+    if isinstance(trace.reasoning_json, dict) and trace.reasoning_json:
+        try:
+            reasoning_obj = s.IntakeReasoningDetails.model_validate(trace.reasoning_json)
+        except Exception:
+            reasoning_obj = None
+    return s.IntakeTraceSummary(
+        trace_id=trace.id,
+        input_channel=trace.input_channel,
+        asr_model=trace.asr_model,
+        detected_language=trace.detected_language,
+        user_verified_transcript=trace.user_verified_transcript,
+        extracted_symptoms=list(trace.extracted_symptoms_json or []),
+        llm_model=trace.llm_model,
+        prompt_version=trace.prompt_version,
+        urgency_flag=trace.urgency_flag,
+        red_flags_triggered=trace.red_flags_triggered,
+        red_flags=list(trace.red_flags_json or []),
+        uncertainty_level=trace.uncertainty_level,
+        fallback_used=trace.fallback_used,
+        fallback_reason=trace.fallback_reason,
+        explanation_en=trace.explanation_en,
+        explanation_bn=trace.explanation_bn,
+        clarifying_answers=clarifying,
+        reasoning=reasoning_obj,
+    )
+
+
 def completed_view(db: Session, assessment: m.AssessmentSession):
     if assessment.completed_at is None:
         raise HTTPException(409, "Assessment is still in progress")
@@ -148,9 +190,13 @@ def completed_view(db: Session, assessment: m.AssessmentSession):
     ).order_by(m.CategorySpecialty.position).limit(1))
     evidence = set(db.scalars(select(m.RuleEvidence.question_id).where(m.RuleEvidence.rule_id == rule.id)))
     answers = recorded_answers(db, assessment)
+    trace = _trace_summary(db, assessment.id)
     return s.CompletedAssessment(
         id=assessment.id, started_at=assessment.started_at.astimezone(UTC),
         completed_at=assessment.completed_at.astimezone(UTC), answers=answers,
+        intake_mode=assessment.intake_mode,
+        input_channel=assessment.input_channel,
+        intake_trace=trace,
         result=s.Result(
             category=s.Category(id=category.id, label=category.label, specialty=specialty or ""),
             concern=next((answer for answer in answers if answer.question_id == questionnaire.concern_question_id), None),
@@ -170,6 +216,8 @@ def history(db: Session, patient_id: str):
 
 def reset_demo(db: Session, patient_id: str):
     require_demo_patient(db, patient_id)
+    db.execute(delete(m.Appointment).where(m.Appointment.patient_id == patient_id))
+    db.execute(delete(m.AiIntakeTrace).where(m.AiIntakeTrace.patient_id == patient_id))
     db.execute(delete(m.AssessmentSession).where(
         m.AssessmentSession.patient_id == patient_id,
         m.AssessmentSession.id.not_in(SEEDED_ASSESSMENT_IDS),

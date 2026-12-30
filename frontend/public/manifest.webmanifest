@@ -1,0 +1,17 @@
+{
+  "name": "Project Aurore — Care Navigator",
+  "short_name": "Aurore",
+  "description": "Mobile-first synthetic care navigation and symptom intake prototype.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f6f9fc",
+  "theme_color": "#107d74",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

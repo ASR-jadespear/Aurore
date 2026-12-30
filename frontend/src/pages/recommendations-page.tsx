@@ -1,4 +1,4 @@
-import { CalendarDays, Compass } from 'lucide-react'
+import { CalendarDays, Compass, ShieldAlert } from 'lucide-react'
 import { Link, useSearchParams } from 'react-router-dom'
 
 import { RecommendationExplanation } from '@/components/assessment/recommendation-explanation'
@@ -17,7 +17,8 @@ const provider = dataMode === 'mock' ? createMockDoctorProvider(Date.now()) : ap
 export function RecommendationsPage() {
   const { sessions, historyLoading, historyLoadError } = useDemoSession()
   const [params] = useSearchParams()
-  const result = sessions[0]?.result
+  const latest = sessions[0]
+  const result = latest?.result
   const browseAll = params.get('browse') === 'all'
   const categoryId = browseAll ? null : result?.category.id ?? null
 
@@ -28,6 +29,15 @@ export function RecommendationsPage() {
           ? 'Explore all specialties in the fictional directory.'
           : 'Explore fictional providers in specialties permitted for your mock consultation category.'}
         actions={<Button asChild variant="outline" className="h-11 px-4"><Link to="/assessment">Start a new assessment</Link></Button>} />
+      {latest?.intakeTrace?.redFlagsTriggered && (
+        <div role="alert" className="flex items-start gap-3 rounded-2xl border-2 border-destructive/40 bg-destructive/5 p-4 text-sm">
+          <ShieldAlert className="mt-0.5 size-5 shrink-0 text-destructive" aria-hidden="true" />
+          <div>
+            <p className="font-semibold text-destructive">Urgent safety warning from your latest symptom intake</p>
+            <p className="mt-1 text-foreground">{latest.intakeTrace.explanationEn}</p>
+          </div>
+        </div>
+      )}
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1.5fr)_minmax(15rem,1fr)]">
         <Panel className="border-primary/15 bg-secondary">
           <div className="flex flex-wrap items-start justify-between gap-3">
@@ -45,7 +55,7 @@ export function RecommendationsPage() {
               </Link>
             </Button>}
           </div>
-          {result ? <RecommendationExplanation result={result} /> :
+          {result ? <RecommendationExplanation result={result} intakeTrace={latest?.intakeTrace} /> :
             <p role="status" className="mt-4 text-sm text-muted-foreground">
               {historyLoading ? 'Loading assessment history…'
                 : historyLoadError ? 'Assessment history could not be loaded.'
@@ -54,9 +64,9 @@ export function RecommendationsPage() {
         </Panel>
         <Panel>
           <IconTile icon={CalendarDays} className="mb-3" />
-          <PanelHeading title="Preview available times" />
-          <p className="mt-2 text-base leading-6 text-muted-foreground">Select a sample slot to preview it here, on your dashboard, or in history. Selections last until you reload.</p>
-          <Badge variant="secondary" className="mt-3">Demo availability</Badge>
+          <PanelHeading title="Atomic slot booking" />
+          <p className="mt-2 text-base leading-6 text-muted-foreground">Select any future slot below and confirm to reserve it atomically in PostgreSQL. Conflicting double-bookings are prevented.</p>
+          <Badge variant="secondary" className="mt-3">Synthetic schedule</Badge>
         </Panel>
       </div>
       {(browseAll || result) && <DoctorDirectory key={categoryId ?? 'browse'} categoryId={categoryId} provider={provider} />}

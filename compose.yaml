@@ -2,19 +2,102 @@ services:
   postgres:
     image: postgres:17
     environment:
-      POSTGRES_USER: aurore
-      POSTGRES_PASSWORD: aurore_local
-      POSTGRES_DB: aurore
+      POSTGRES_USER: ${POSTGRES_USER:-aurore}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-aurore_local}
+      POSTGRES_DB: ${POSTGRES_DB:-aurore}
     ports:
       - "127.0.0.1:54321:5432"
     volumes:
       - aurore-pg:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "aurore", "-d", "aurore"]
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "${POSTGRES_USER:-aurore}", "-d", "${POSTGRES_DB:-aurore}"]
       interval: 2s
       timeout: 3s
       retries: 20
 
+  migrate:
+    build:
+      context: ./backend
+    profiles: ["full"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-aurore}:${POSTGRES_PASSWORD:-aurore_local}@postgres:5432/${POSTGRES_DB:-aurore}
+    command: >
+      sh -c "python -m alembic upgrade head && python -m aurore.seed"
+    restart: "no"
+
+  api:
+    build:
+      context: ./backend
+    profiles: ["full"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-aurore}:${POSTGRES_PASSWORD:-aurore_local}@postgres:5432/${POSTGRES_DB:-aurore}
+      AURORE_ALLOWED_HOSTS: ${AURORE_ALLOWED_HOSTS:-api,127.0.0.1,localhost}
+      AURORE_TRUSTED_PROXIES: ${AURORE_TRUSTED_PROXIES:-*}
+      MEDGEMMA_BASE_URL: ${MEDGEMMA_BASE_URL:-}
+      MEDGEMMA_MODEL: ${MEDGEMMA_MODEL:-medgemma2}
+      MEDGEMMA_API_KEY: ${MEDGEMMA_API_KEY:-}
+      ASR_BASE_URL: ${ASR_BASE_URL:-}
+    ports:
+      - "127.0.0.1:8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  edge:
+    build:
+      context: ./frontend
+    profiles: ["full"]
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8088:80"
+
+  asr-cpu:
+    build:
+      context: ./worker/asr
+      dockerfile: Dockerfile.cpu
+    profiles: ["asr-cpu"]
+    environment:
+      ASR_MODEL_NAME: ${ASR_MODEL_NAME:-small}
+      ASR_DEVICE: cpu
+      ASR_COMPUTE_TYPE: int8
+    volumes:
+      - aurore-hf-cache:/cache/huggingface
+    ports:
+      - "127.0.0.1:8001:8001"
+
+  asr-gpu:
+    build:
+      context: ./worker/asr
+      dockerfile: Dockerfile
+    profiles: ["asr-gpu"]
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    environment:
+      ASR_MODEL_NAME: ${ASR_MODEL_NAME:-large-v3-turbo}
+      ASR_DEVICE: cuda
+      ASR_COMPUTE_TYPE: int8
+    volumes:
+      - aurore-hf-cache:/cache/huggingface
+    ports:
+      - "127.0.0.1:8001:8001"
+
 volumes:
   aurore-pg:
     name: aurore-pg
+  aurore-hf-cache:
+    name: aurore-hf-cache

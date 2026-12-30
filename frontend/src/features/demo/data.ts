@@ -17,6 +17,11 @@ export const demoSessions = [
 ]
 
 export function assessmentTitle(session: CompletedAssessment) {
+  if (session.intakeTrace) {
+    if (session.intakeTrace.redFlagsTriggered) return 'Urgent warning escalation'
+    const firstSymptom = session.intakeTrace.extractedSymptoms[0]
+    if (firstSymptom) return firstSymptom
+  }
   const focus = session.result.relevantAnswers[0]
   return focus && focus.value !== 'unsure' ? focus.label : session.result.category.label
 }

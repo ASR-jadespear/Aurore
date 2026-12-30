@@ -1,7 +1,7 @@
 /* =====================================================================
    AURORE - database schema (PostgreSQL 15 or newer)
 
-   Install through Alembic revision 0002. For standalone inspection use
+   Install through Alembic revision 0007. For standalone inspection use
    psql -X -1 -v ON_ERROR_STOP=1 -d <scratch-db> -f aurore_schema.sql.
 
    How the application must connect

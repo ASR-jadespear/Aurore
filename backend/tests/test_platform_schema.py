@@ -47,7 +47,7 @@ def platform_engine():
         config = Config(Path(__file__).parents[1] / "alembic.ini")
         with engine.connect() as connection:
             config.attributes["connection"] = connection
-            command.upgrade(config, "0001")
+            command.upgrade(config, "0006")
         with Session(engine) as db, db.begin():
             seed(db, datetime.now(UTC).date())
         with engine.connect() as connection:

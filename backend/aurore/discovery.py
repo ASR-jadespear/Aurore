@@ -9,7 +9,15 @@ from . import schemas as s
 
 
 def slot_filter(now: datetime, within_days: int | None):
-    filters = [m.AvailableSlot.status == "available", m.AvailableSlot.starts_at > now]
+    has_confirmed_booking = select(m.Appointment.id).where(
+        m.Appointment.slot_id == m.AvailableSlot.id,
+        m.Appointment.status == "confirmed",
+    ).exists()
+    filters = [
+        m.AvailableSlot.status == "available",
+        m.AvailableSlot.starts_at > now,
+        ~has_confirmed_booking,
+    ]
     if within_days is not None:
         filters.append(m.AvailableSlot.starts_at <= now + timedelta(days=within_days))
     return filters
@@ -24,11 +32,13 @@ def doctor_directory(db: Session, category_id, specialty_id, district, search, w
     ))
     wanted = [item for item in permitted if specialty_id is None or item == specialty_id]
 
+    now = datetime.now(UTC)
     has_specialty = select(m.DoctorSpecialty.doctor_id).where(
         m.DoctorSpecialty.doctor_id == m.Doctor.id, m.DoctorSpecialty.specialty_id.in_(wanted),
     ).exists()
+    active_slot_filters = slot_filter(now, within_days)
     has_slot = select(m.AvailableSlot.id).where(
-        m.AvailableSlot.doctor_id == m.Doctor.id, *slot_filter(datetime.now(UTC), within_days),
+        m.AvailableSlot.doctor_id == m.Doctor.id, *active_slot_filters,
     ).exists()
     query = select(m.Doctor).join(m.Facility).where(has_specialty, has_slot)
     if district:
@@ -42,12 +52,16 @@ def doctor_directory(db: Session, category_id, specialty_id, district, search, w
             m.Facility.district.icontains(term, autoescape=True), searchable_specialty,
         ))
     doctors = db.scalars(query.order_by(m.Doctor.name, m.Doctor.id)).all()
+    doctor_ids = [doctor.id for doctor in doctors]
     links = db.scalars(select(m.DoctorSpecialty).where(
-        m.DoctorSpecialty.doctor_id.in_([doctor.id for doctor in doctors]),
-    ).order_by(m.DoctorSpecialty.doctor_id, m.DoctorSpecialty.specialty_id)).all()
+        m.DoctorSpecialty.doctor_id.in_(doctor_ids),
+    ).order_by(m.DoctorSpecialty.doctor_id, m.DoctorSpecialty.specialty_id)).all() if doctor_ids else []
+    slots = db.scalars(select(m.AvailableSlot).where(
+        m.AvailableSlot.doctor_id.in_(doctor_ids), *active_slot_filters,
+    ).order_by(m.AvailableSlot.starts_at, m.AvailableSlot.id)).all() if doctor_ids else []
     return s.Directory(
         doctors=doctors, specialties=specialties, facilities=facilities,
-        doctor_specialties=links, permitted_specialty_ids=permitted,
+        doctor_specialties=links, permitted_specialty_ids=permitted, slots=slots,
     )
 
 

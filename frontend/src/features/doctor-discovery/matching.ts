@@ -59,7 +59,9 @@ export async function discoverDoctors(
   })
 
   if (!candidates.length) return []
-  const slots = await provider.listSlots(candidates.map(({ doctor }) => doctor.id), filters.availability)
+  const slots = directory.slots !== undefined
+    ? directory.slots
+    : await provider.listSlots(candidates.map(({ doctor }) => doctor.id), filters.availability)
   const byDoctor = new Map<string, AvailableSlot[]>()
   for (const slot of slots) {
     if (!isFutureAvailableSlot(slot, now) || Date.parse(slot.startsAt) - now > availabilityLimit[filters.availability]) continue

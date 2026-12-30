@@ -51,14 +51,38 @@ export function HistoryPage() {
                       <time dateTime={session.completedAt} className="text-sm font-medium text-muted-foreground">{formatDemoDate(session.completedAt)}</time>
                       <h3 className="mt-1.5 text-lg font-semibold tracking-tight">{assessmentTitle(session)}</h3>
                     </div>
-                    <Badge variant="secondary" className="h-7 px-2.5 text-xs">{session.result.category.label} · Mock result</Badge>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {session.intakeTrace?.redFlagsTriggered && (
+                        <Badge variant="destructive" className="h-7 px-2.5 text-xs">Urgent escalation</Badge>
+                      )}
+                      {session.intakeTrace?.inputChannel === 'voice_verified' && (
+                        <Badge variant="outline" className="h-7 px-2.5 text-xs">Voice verified</Badge>
+                      )}
+                      <Badge variant="secondary" className="h-7 px-2.5 text-xs">{session.result.category.label} · Mock result</Badge>
+                    </div>
                   </div>
                   <details className="group mt-4 border-t pt-3">
                     <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 rounded-lg px-2 text-sm font-semibold text-secondary-foreground hover:bg-secondary focus-visible:outline-2 focus-visible:outline-primary [&::-webkit-details-marker]:hidden">
-                      Answer summary
+                      {session.intakeTrace ? 'Symptom intake summary' : 'Answer summary'}
                       <ChevronDown className="size-4 transition-transform group-open:rotate-180 motion-reduce:transition-none" aria-hidden="true" />
                     </summary>
-                    <div className="mt-3 rounded-xl bg-background p-4"><AnswerList answers={session.answers} /></div>
+                    <div className="mt-3 space-y-3 rounded-xl bg-background p-4">
+                      {session.intakeTrace ? (
+                        <>
+                          <p className="text-sm leading-6 text-foreground">
+                            <strong>Verified transcript:</strong> “{session.intakeTrace.userVerifiedTranscript}”
+                          </p>
+                          <p className="text-xs text-muted-foreground">
+                            Engine: <code>{session.intakeTrace.llmModel ?? 'deterministic'}</code>
+                            {session.intakeTrace.fallbackUsed && ` · Fallback (${session.intakeTrace.fallbackReason ?? 'active'})`}
+                          </p>
+                          <p className="text-sm text-muted-foreground">{session.intakeTrace.explanationEn}</p>
+                          <p className="text-sm text-muted-foreground">{session.intakeTrace.explanationBn}</p>
+                        </>
+                      ) : (
+                        <AnswerList answers={session.answers} />
+                      )}
+                    </div>
                   </details>
                 </Panel>
               </li>

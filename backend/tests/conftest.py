@@ -28,13 +28,13 @@ def engine():
     try:
         with admin.begin() as connection:
             connection.execute(CreateSchema(schema))
-        scoped_url = make_url(url).update_query_dict({"options": f"-csearch_path={schema}"})
+        scoped_url = make_url(url).update_query_dict({"options": f"-csearch_path={schema},public"})
         test_engine = make_engine(scoped_url)
         try:
             config = Config(Path(__file__).parents[1] / "alembic.ini")
             with test_engine.connect() as connection:
                 config.attributes["connection"] = connection
-                command.upgrade(config, "0001")
+                command.upgrade(config, "0006")
             with Session(test_engine) as db, db.begin():
                 seed(db, datetime.now(UTC).date())
             yield test_engine

@@ -1,4 +1,4 @@
-import { CalendarDays, Search, SearchX } from 'lucide-react'
+import { CalendarCheck2, CalendarDays, Search, SearchX } from 'lucide-react'
 import { useState } from 'react'
 
 import { EmptyState } from '@/components/shared/empty-state'
@@ -7,6 +7,7 @@ import { Panel } from '@/components/shared/panel'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { DemoApiError, dataMode } from '@/features/demo/api-client'
 import { useDemoSession } from '@/features/demo/session-context'
 import { defaultDiscoveryFilters, isFutureAvailableSlot, permittedSpecialties } from '@/features/doctor-discovery/matching'
 import type { AvailableSlot, DiscoveryFilters, DoctorDiscoveryProvider, DoctorMatch } from '@/features/doctor-discovery/models'
@@ -26,15 +27,28 @@ export function DoctorDirectory({ categoryId, provider }: {
   categoryId: string | null
   provider: DoctorDiscoveryProvider
 }) {
-  const { appointment, setAppointment } = useDemoSession()
+  const { appointment, setAppointment, appointments, bookSlot } = useDemoSession()
   const [filters, setFilters] = useState(defaultDiscoveryFilters)
   const [slotNotice, setSlotNotice] = useState('')
+  const [bookingSuccess, setBookingSuccess] = useState('')
+  const [bookingNotes, setBookingNotes] = useState('')
+  const [booking, setBooking] = useState(false)
   const { state, refresh } = useDoctorDiscovery(provider, categoryId, filters)
   const hasFilters = Object.keys(defaultDiscoveryFilters).some((field) =>
     filters[field as keyof DiscoveryFilters] !== defaultDiscoveryFilters[field as keyof DiscoveryFilters])
   const specialties = permittedSpecialties(state.catalog?.specialties ?? [], categoryId, state.catalog?.permittedSpecialtyIds)
   const districts = [...new Set(state.catalog?.facilities.map(({ district }) => district))].sort()
     .map((district) => ({ value: district, label: district }))
+
+  const confirmedSlotIds = new Set(
+    appointments.filter((item) => item.status === 'confirmed').map((item) => item.slot.id),
+  )
+  const rawMatches = state.status === 'ready' ? state.matches : []
+  const visibleMatches = dataMode === 'mock'
+    ? rawMatches
+      .map((match) => ({ ...match, slots: match.slots.filter((slot) => !confirmedSlotIds.has(slot.id)) }))
+      .filter((match) => match.slots.length > 0)
+    : rawMatches
 
   function updateFilters(change: Partial<DiscoveryFilters>) {
     setFilters((current) => ({ ...current, ...change }))
@@ -46,6 +60,7 @@ export function DoctorDirectory({ categoryId, provider }: {
   }
 
   function selectSlot(match: DoctorMatch, slot: AvailableSlot) {
+    setBookingSuccess('')
     if (!isFutureAvailableSlot(slot, Date.now())) {
       if (slot.id === appointment?.slot.id) setAppointment(null)
       setSlotNotice('This demo slot has passed. Choose another time.')
@@ -54,6 +69,31 @@ export function DoctorDirectory({ categoryId, provider }: {
     }
     setSlotNotice('')
     setAppointment(slot.id === appointment?.slot.id ? null : { doctor: match.doctor, facility: match.facility, slot })
+  }
+
+  async function confirmBooking() {
+    if (!appointment || booking) return
+    setBooking(true)
+    setSlotNotice('')
+    setBookingSuccess('')
+    try {
+      const booked = await bookSlot(appointment, bookingNotes)
+      setBookingNotes('')
+      setBookingSuccess(
+        `Appointment confirmed with ${booked.doctor.name} for ${formatSlot(booked.slot.startsAt)} (Dhaka time).`,
+      )
+      refresh()
+    } catch (err) {
+      if (err instanceof DemoApiError && err.status === 409) {
+        setAppointment(null)
+        setSlotNotice(err.detail ?? 'That slot was just reserved. Available times have been refreshed.')
+        refresh()
+      } else {
+        setSlotNotice(err instanceof Error ? err.message : 'Could not confirm this slot right now. Please try again.')
+      }
+    } finally {
+      setBooking(false)
+    }
   }
 
   return (
@@ -92,16 +132,41 @@ export function DoctorDirectory({ categoryId, provider }: {
         </div>
       </Panel>
 
-      <div aria-live="polite">
-        {slotNotice && <p className="text-sm text-destructive">{slotNotice}</p>}
+      <div aria-live="polite" className="space-y-3">
+        {slotNotice && <Feedback tone="error">{slotNotice}</Feedback>}
+        {bookingSuccess && (
+          <div role="status" className="flex items-start gap-3 rounded-xl border border-primary/30 bg-secondary px-4 py-3 text-sm font-medium text-secondary-foreground">
+            <CalendarCheck2 className="mt-0.5 size-5 shrink-0 text-primary" aria-hidden="true" />
+            <p>{bookingSuccess}</p>
+          </div>
+        )}
         {appointment && (
-          <div className="flex flex-wrap items-center gap-3 rounded-xl border border-primary/20 bg-secondary px-4 py-3 text-sm text-secondary-foreground">
-            <CalendarDays className="size-5 shrink-0" aria-hidden="true" />
-            <div className="min-w-0 flex-1">
-              <p><strong>Selected availability:</strong> {appointment.doctor.name} · {formatSlot(appointment.slot.startsAt)} (Dhaka time)</p>
-              <p className="mt-1">Preview only. No booking was made.</p>
+          <div className="space-y-3 rounded-2xl border border-primary/25 bg-secondary px-4 py-4 text-sm text-secondary-foreground">
+            <div className="flex flex-wrap items-start gap-3">
+              <CalendarDays className="mt-0.5 size-5 shrink-0 text-primary" aria-hidden="true" />
+              <div className="min-w-0 flex-1">
+                <p><strong>Selected slot:</strong> {appointment.doctor.name} · {formatSlot(appointment.slot.startsAt)} (Dhaka time)</p>
+                <p className="mt-0.5 text-xs text-muted-foreground">{appointment.facility.name} · {appointment.facility.district} · Atomic synthetic reservation</p>
+              </div>
             </div>
-            <Button variant="outline" className="h-9 bg-card" onClick={() => setAppointment(null)}>Clear selection</Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Input
+                type="text"
+                maxLength={280}
+                value={bookingNotes}
+                disabled={booking}
+                aria-label="Optional visit note"
+                placeholder="Optional note for this synthetic visit (e.g., screen eye strain)"
+                onChange={(event) => setBookingNotes(event.currentTarget.value)}
+                className="h-11 min-w-0 flex-1 bg-card"
+              />
+              <Button className="h-11 px-5" disabled={booking} onClick={() => void confirmBooking()}>
+                {booking ? 'Booking…' : 'Confirm booking'}
+              </Button>
+              <Button variant="outline" className="h-11 bg-card" disabled={booking} onClick={() => setAppointment(null)}>
+                Cancel
+              </Button>
+            </div>
           </div>
         )}
       </div>
@@ -119,12 +184,12 @@ export function DoctorDirectory({ categoryId, provider }: {
       {state.status === 'ready' && (
         <>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p role="status" className="text-sm font-medium text-muted-foreground">{state.matches.length} {state.matches.length === 1 ? 'provider' : 'providers'}</p>
-            {state.matches.length > 0 && <p className="text-sm text-muted-foreground">Sorted by convenience points · Times shown in Dhaka time</p>}
+            <p role="status" className="text-sm font-medium text-muted-foreground">{visibleMatches.length} {visibleMatches.length === 1 ? 'provider' : 'providers'}</p>
+            {visibleMatches.length > 0 && <p className="text-sm text-muted-foreground">Sorted by convenience points · Times shown in Dhaka time</p>}
           </div>
-          {state.matches.length ? (
+          {visibleMatches.length ? (
             <ul className="grid items-start gap-4 md:grid-cols-2">
-              {state.matches.map((match) => (
+              {visibleMatches.map((match) => (
                 <li key={match.doctor.id} className="min-w-0">
                   <DoctorCard match={match} selectedSlotId={appointment?.slot.id} onSelect={(slot) => selectSlot(match, slot)} />
                 </li>

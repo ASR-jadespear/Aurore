@@ -24,12 +24,14 @@ export function DashboardPage() {
         <div className="relative z-10 max-w-[38rem] px-6 py-8 sm:px-9 sm:py-10 xl:px-11">
           <p className="text-xs font-semibold tracking-[0.16em] text-[#b4e8db] uppercase">Aurore patient workspace</p>
           <h1 className="mt-4 max-w-[16ch] text-balance text-[2.25rem] leading-[1.06] font-semibold tracking-[-0.05em] sm:text-[3.2rem]">Your healthcare journey starts here</h1>
-          <p className="mt-4 max-w-[38ch] text-base leading-7 text-[#d4eee8]">Answer a few questions to explore a demo consultation category and find matching fictional doctors.</p>
+          <p className="mt-4 max-w-[38ch] text-base leading-7 text-[#d4eee8]">Speak or type symptoms in English, বাংলা, or Banglish—or use guided questions—to explore a grounded care category and book fictional doctors.</p>
           <div className="mt-6 flex flex-wrap items-center gap-x-4 gap-y-2">
             <Button asChild size="lg" className="h-12 bg-white px-5 font-semibold text-[#0c625c] hover:bg-[#dff5ee] focus-visible:ring-white">
-              <Link to="/assessment"><ClipboardCheck aria-hidden="true" /> Start Health Assessment</Link>
+              <Link to="/assessment"><ClipboardCheck aria-hidden="true" /> Start Symptom Intake</Link>
             </Button>
-            <span className="text-sm text-[#d4eee8]">2–3 questions</span>
+            <Link to="/assessment?mode=guided" className="text-sm font-medium text-[#d4eee8] underline-offset-4 hover:underline">
+              Or try guided questionnaire
+            </Link>
           </div>
         </div>
         <div className="aurore-orbit absolute inset-y-0 right-0 hidden w-[44%] overflow-hidden md:block" aria-hidden="true">
