@@ -155,6 +155,10 @@ TEST_DATABASE_URL=postgresql+psycopg://aurore:aurore_local@127.0.0.1:54321/auror
   .venv/bin/python -m pytest -v tests ../worker/asr/tests
 ```
 
+### Bangladesh Synthetic Development Dataset
+
+The [Bangladesh synthetic development seeder](docs/bangladesh-seeder.md) populates the patient navigator and portals with fictional providers across all 64 districts.
+
 ### Scale Benchmark Seeder (`343,715` Operational Rows) & `EXPLAIN` Plans
 
 Run the deterministic set-based PostgreSQL benchmark generator and capture `EXPLAIN (ANALYZE, BUFFERS)` for `Q01`, `Q02`, and `Q04`:
